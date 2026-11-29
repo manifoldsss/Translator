@@ -22,6 +22,8 @@ public final class BubbleService extends Service {
     private WindowManager.LayoutParams position;
     private TextView ball;
     private static final String STOP = "stop";
+    /** 闲置时半透明，按住时恢复不透明。 */
+    private static final float IDLE_ALPHA = 0.42f;
     static boolean running() { return active != null; }
 
     private Notification notification() {
@@ -66,9 +68,12 @@ public final class BubbleService extends Service {
             bg.setColor(Panel.TEAL);
             bg.setStroke(Math.max(1, size / 28), 0xffb8d5c9);
             ball.setBackground(bg);
+            ball.setAlpha(IDLE_ALPHA);
             restorePosition();
             ball.setOnClickListener(v -> {
                 if (PassagePicker.beginPicking()) return;
+                Toast.makeText(this, "点选服务已被系统关闭（更新应用后常见），请到设置里重新开启",
+                        Toast.LENGTH_LONG).show();
                 int[] xy = new int[2];
                 ball.getLocationOnScreen(xy);
                 Intent lookup = new Intent(this, ClipboardLookupActivity.class)
@@ -84,7 +89,7 @@ public final class BubbleService extends Service {
                     switch (e.getActionMasked()) {
                         case MotionEvent.ACTION_DOWN:
                             downX=e.getRawX(); downY=e.getRawY(); x=position.x; y=position.y;
-                            dragged=false; return true;
+                            dragged=false; v.setAlpha(1f); return true;
                         case MotionEvent.ACTION_MOVE:
                             int dx=Math.round(e.getRawX()-downX), dy=Math.round(e.getRawY()-downY);
                             if (!dragged && Math.hypot(dx,dy) < ViewConfiguration.get(v.getContext()).getScaledTouchSlop()) return true;
@@ -93,6 +98,7 @@ public final class BubbleService extends Service {
                             windows.updateViewLayout(ball, position);
                             return true;
                         case MotionEvent.ACTION_UP:
+                            v.setAlpha(IDLE_ALPHA);
                             if (!dragged) v.performClick();
                             else getSharedPreferences("bubble", MODE_PRIVATE).edit()
                                 .putFloat("x", position.x/(float)Math.max(1,maxX()))

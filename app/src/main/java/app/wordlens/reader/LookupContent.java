@@ -39,7 +39,8 @@ final class LookupContent {
             offset = selection.singleWord;
         }
 
-        String key() { return offset + (study ? "/study" : "/brief"); }
+        // 末尾带提示词版本：改 prompt 后旧的缓存结果自动失效
+        String key() { return offset + "/" + (study ? "study" : "brief") + "/v2"; }
 
         void cancel() {
             if (pending != null) pending.cancel();

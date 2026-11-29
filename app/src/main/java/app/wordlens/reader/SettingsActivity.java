@@ -52,6 +52,11 @@ public final class SettingsActivity extends Activity {
         panel.action("保存设置", v -> save());
         panel.text("使用方法", 18, true);
         panel.text("也可以把正文分享到「句中词」，或选中英文后点「翻译」。在原文中点词可查看语境义与详细学习。", 16, false);
+        panel.text("隐私与权限", 20, true);
+        panel.text("联网：只在你点「翻译」或点选正文时，把那一小段文字发给你自己配置的服务，一次一条请求；不在后台联网、不预取、不上传日志。", 15, false);
+        panel.text("无障碍：只在你点悬浮球、再点正文之后，读取你点中的那一段；不监听键盘输入，不读密码框，不录屏，不读通知。", 15, false);
+        panel.text("存储：API Key 用系统 Keystore 加密后只存在本机；查询历史只保留最近 100 条，可随时清除。", 15, false);
+        panel.text("没有广告、没有统计、没有账号，也不收集任何使用数据。源码：github.com/manifoldsss/Translator", 15, false);
     }
 
     @Override protected void onResume() {

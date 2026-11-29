@@ -153,7 +153,7 @@ public final class PassagePicker extends AccessibilityService {
         if (text == null) {
             dumpTree(x, y);
             Toast.makeText(this, "未读到正文，已记录节点树", Toast.LENGTH_SHORT).show();
-            retryHint("这里没读到文字。请再点一行正文，或选剪贴板。");
+            retryHint("这一页没把文字交给无障碍。请长按选中后复制，再点悬浮球。");
             return;
         }
         if (text.length() > 6000) {
