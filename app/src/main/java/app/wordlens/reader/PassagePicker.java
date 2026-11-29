@@ -34,6 +34,15 @@ public final class PassagePicker extends AccessibilityService {
     private Dialog resultCard;
     private final Runnable timeout = this::dismiss;
 
+    private static final String TAG = "WordLensTree";
+    /** 各家的正文控件命名：tweet_text / post_body / status_content / note_text … */
+    private static final java.util.regex.Pattern BODY_ID = java.util.regex.Pattern.compile(
+            "(?i).*/(tweet|post|status|note)[_a-z0-9]*(text|body|content)[_a-z0-9]*");
+    /** 纯互动指标/按钮标签，不应被当成正文。 */
+    private static final java.util.regex.Pattern CHROME = java.util.regex.Pattern.compile(
+            "(?iu)(?:[0-9.,万千kmb]+\\s*)?(?:likes?|follow(?:ing|ers)?|reposts?|views?|repl(?:y|ies)|bookmarks?"
+                    + "|translate(?: post)?|show more|see more|promoted|喜欢|点赞|关注|转发|浏览|回复|翻译)(?:\\s*[0-9.,万千kmb]+)?");
+
     static boolean available() { return connected != null; }
 
     static boolean beginPicking() {
@@ -142,6 +151,8 @@ public final class PassagePicker extends AccessibilityService {
             return;
         }
         if (text == null) {
+            dumpTree(x, y);
+            Toast.makeText(this, "未读到正文，已记录节点树", Toast.LENGTH_SHORT).show();
             retryHint("这里没读到文字。请再点一行正文，或选剪贴板。");
             return;
         }
@@ -198,60 +209,97 @@ public final class PassagePicker extends AccessibilityService {
             if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) return null;
             AccessibilityNodeInfo root = window.getRoot();
             if (root == null || getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) continue;
-            if ("com.twitter.android".contentEquals(root.getPackageName())) {
-                // Resolve the body independently of clipped or recycled timeline parents.
-                for (String id : new String[]{"tweet_text","tweet_detail_text","tweet_body","tweet_content_text"}) {
-                    for (AccessibilityNodeInfo body : root.findAccessibilityNodeInfosByViewId("com.twitter.android:id/"+id)) {
-                        body.getBoundsInScreen(bounds);
-                        if (!bounds.contains(x,y) || !body.isVisibleToUser()) continue;
-                        StringBuilder paragraph = new StringBuilder();
-                        appendBody(body, paragraph, 0);
-                        if (paragraph.length()>0) return paragraph.toString();
-                    }
-                }
-                String candidate = hit(root,x,y,0);
-                if (candidate != null && candidate.trim().matches("(?iu)(?:[0-9.,万千kmb]+\\s*)?(?:likes?|follow(?:ing|ers)?|reposts?|views?|repl(?:y|ies)|bookmarks?|喜欢|点赞|关注|转发|浏览)(?:\\s*[0-9.,万千kmb]+)?"))
-                    return null;
-                return candidate;
-            }
-            return hit(root, x, y, 0);
+            String body = bodyAt(root, x, y);
+            if (body != null) return body;
+            AccessibilityNodeInfo node = nodeAt(root, x, y, 0);
+            if (node == null) return null;
+            String text = readable(node);
+            if (text == null) return null;
+            String trimmed = text.trim();
+            if (trimmed.isEmpty() || CHROME.matcher(trimmed).matches()) return null;
+            return trimmed;
         }
         return null;
     }
 
-    private String hit(AccessibilityNodeInfo node, int x, int y, int depth) {
+    /**
+     * 正文控件优先：按 viewId 找"帖子正文"类节点，取离点击点最近（面积最小）的那个。
+     * 不再依赖固定包名和固定 id —— X 的详情页与时间线用的是不同布局。
+     */
+    private String bodyAt(AccessibilityNodeInfo root, int x, int y) {
+        java.util.ArrayList<AccessibilityNodeInfo> found = new java.util.ArrayList<>();
+        collectBodies(root, found, 0);
+        Rect r = new Rect();
+        AccessibilityNodeInfo best = null;
+        long bestArea = Long.MAX_VALUE;
+        for (AccessibilityNodeInfo node : found) {
+            node.getBoundsInScreen(r);
+            if (r.isEmpty() || !r.contains(x, y) || !node.isVisibleToUser()) continue;
+            long area = (long) r.width() * r.height();
+            if (area < bestArea) { bestArea = area; best = node; }
+        }
+        if (best == null) return null;
+        StringBuilder body = new StringBuilder();
+        appendBody(best, body, 0);
+        String text = body.length() > 0 ? body.toString() : textOf(best);
+        return text == null || text.trim().isEmpty() ? null : text.trim();
+    }
+
+    private void collectBodies(AccessibilityNodeInfo node, java.util.List<AccessibilityNodeInfo> out, int depth) {
+        if (node == null || depth > 40 || out.size() > 200) return;
+        String id = node.getViewIdResourceName();
+        if (id != null && BODY_ID.matcher(id).matches() && node.isVisibleToUser()) out.add(node);
+        for (int i = 0; i < node.getChildCount(); i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) collectBodies(child, out, depth + 1);
+        }
+    }
+
+    /** 取点击点上最深的一个带文字节点；祖先的合并语义留给 readable() 处理。 */
+    private AccessibilityNodeInfo nodeAt(AccessibilityNodeInfo node, int x, int y, int depth) {
+        if (node == null || depth > 64) return null;
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
-        if ((!bounds.isEmpty() && !bounds.contains(x, y)) || depth > 64 || node.isPassword() || node.isEditable()
+        if (!bounds.isEmpty() && !bounds.contains(x, y)) return null;
+        if (node.isPassword() || node.isEditable()
                 || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive())) return null;
-        String id = node.getViewIdResourceName();
-        boolean namedBody = id != null && id.matches("(?i).*/(tweet_?(detail_?)?(text|body|content)|post_?(text|body)|comment_?text)");
-        if (namedBody && bounds.contains(x,y) && node.isVisibleToUser()) {
-            StringBuilder passage = new StringBuilder();
-            appendBody(node, passage, 0);
-            if (passage.length() > 0) return passage.toString();
-        }
-        // TextView/paragraph text already includes its wrapped lines and inline spans.
-        CharSequence text = node.getText();
-        if (bounds.contains(x,y) && node.isVisibleToUser() && !node.isScrollable() && text != null && text.toString().trim().length() > 0)
-            return text.toString().trim();
-        for (int i = node.getChildCount() - 1; i >= 0; i--) {
+        for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
-            String found = hit(child, x, y, depth+1);
+            AccessibilityNodeInfo found = nodeAt(child, x, y, depth + 1);
             if (found != null) return found;
         }
+        if (!bounds.contains(x, y) || !node.isVisibleToUser() || node.isScrollable()) return null;
+        return textOf(node) == null ? null : node;
+    }
+
+    private static String textOf(AccessibilityNodeInfo node) {
+        CharSequence text = node.getText();
+        if (text != null && text.toString().trim().length() > 0) return text.toString();
         CharSequence desc = node.getContentDescription();
-        if (desc == null || !bounds.contains(x,y) || !node.isVisibleToUser() || node.isScrollable()) return null;
-        String role = String.valueOf(node.getClassName());
-        if (role.endsWith("Button") || role.endsWith("ImageView") || role.endsWith("WebView")) return null;
-        String value = desc.toString().trim();
-        // Some feeds expose the body as a merged label on a row with decorative children.
-        // Never use a page-sized container's aggregated description as the selected passage.
-        boolean body = role.endsWith("TextView") || namedBody;
-        if (!body && node.getChildCount() != 0 && (!value.contains(" ")
-                || bounds.height() > getResources().getDisplayMetrics().heightPixels * .65f)) return null;
-        return value.isEmpty() ? null : value;
+        if (desc != null && desc.toString().trim().length() > 0) return desc.toString();
+        return null;
+    }
+
+    /**
+     * 点到的可能是话题、@、行内链接或按钮标签，只有一个词。向上找一层更完整的段落。
+     * 只在"太短或缺空格"时上溯，避免把整屏内容当成正文。
+     */
+    private String readable(AccessibilityNodeInfo node) {
+        String text = textOf(node);
+        if (text == null) return null;
+        String trimmed = text.trim();
+        if (trimmed.length() >= 40 && trimmed.contains(" ")) return text;
+        AccessibilityNodeInfo current = node.getParent();
+        for (int level = 0; level < 4 && current != null; level++) {
+            StringBuilder merged = new StringBuilder();
+            appendBody(current, merged, 0);
+            String candidate = merged.length() > 0 ? merged.toString().trim() : null;
+            if (candidate != null && candidate.length() > trimmed.length() * 2 && candidate.length() <= 2000)
+                return candidate;
+            current = current.getParent();
+        }
+        return text;
     }
 
     private void appendBody(AccessibilityNodeInfo node, StringBuilder body, int depth) {
@@ -268,5 +316,46 @@ public final class PassagePicker extends AccessibilityService {
             AccessibilityNodeInfo child=node.getChild(i);
             if(child!=null) appendBody(child,body,depth+1);
         }
+    }
+
+    /** 取不到正文时把当前窗口树写进 logcat 和 files/tree.txt，便于离线分析。 */
+    private void dumpTree(int x, int y) {
+        try {
+            StringBuilder out = new StringBuilder("tap " + x + "," + y + "\n");
+            List<AccessibilityWindowInfo> windows = getWindows();
+            if (windows == null) return;
+            for (AccessibilityWindowInfo window : windows) {
+                Rect b = new Rect();
+                window.getBoundsInScreen(b);
+                AccessibilityNodeInfo root = window.getRoot();
+                out.append("WINDOW type=").append(window.getType())
+                        .append(" pkg=").append(root == null ? "?" : root.getPackageName())
+                        .append(' ').append(b).append('\n');
+                if (root != null) describe(root, out, 0);
+            }
+            android.util.Log.d(TAG, out.toString());
+            java.io.File dir = getExternalFilesDir(null);
+            if (dir != null) {
+                java.io.File file = new java.io.File(dir, "tree.txt");
+                try (java.io.FileOutputStream stream = new java.io.FileOutputStream(file)) {
+                    stream.write(out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+        } catch (Exception ignored) { }
+    }
+
+    private void describe(AccessibilityNodeInfo node, StringBuilder out, int depth) {
+        if (node == null || depth > 24 || out.length() > 200000) return;
+        Rect b = new Rect();
+        node.getBoundsInScreen(b);
+        for (int i = 0; i < depth && i < 12; i++) out.append("  ");
+        String text = textOf(node);
+        out.append(node.getClassName()).append(" id=").append(node.getViewIdResourceName())
+                .append(' ').append(b)
+                .append(node.isVisibleToUser() ? "" : " hidden")
+                .append(node.isScrollable() ? " scroll" : "")
+                .append(text == null ? "" : " text=" + (text.length() > 80 ? text.substring(0, 80) + "…" : text))
+                .append('\n');
+        for (int i = 0; i < node.getChildCount(); i++) describe(node.getChild(i), out, depth + 1);
     }
 }

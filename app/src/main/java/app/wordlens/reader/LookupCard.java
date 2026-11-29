@@ -49,7 +49,15 @@ final class LookupCard {
 
         LinearLayout bar = new LinearLayout(host);
         bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(12),0,dp(3),0);
+        bar.setPadding(dp(3),0,dp(3),0);
+        // 缩放柄放在左上角：右手单手握持时拇指够不到右上角
+        TextView resize = new TextView(host);
+        resize.setText("⤢");
+        resize.setTextSize(20);
+        resize.setTextColor(Panel.TEAL);
+        resize.setGravity(Gravity.CENTER);
+        resize.setContentDescription("拖动调整大小，向左加宽、向上拉高");
+        bar.addView(resize,dp(42),dp(40));
         TextView back = new TextView(host);
         back.setText("← 返回原文");
         back.setTextColor(Panel.TEAL);
@@ -66,33 +74,26 @@ final class LookupCard {
         line.setBackground(shape);
         grip.addView(line, new FrameLayout.LayoutParams(dp(34),dp(4),Gravity.CENTER));
         bar.addView(grip, new LinearLayout.LayoutParams(0, dp(40), 1));
-        TextView resize = new TextView(host);
-        resize.setText("⤢");
-        resize.setTextSize(20);
-        resize.setTextColor(Panel.TEAL);
-        resize.setGravity(Gravity.CENTER);
-        resize.setContentDescription("拖动调整大小，向上拉高、向右加宽");
-        bar.addView(resize,dp(42),dp(40));
         resize.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY;
-            int startWidth, startHeight, bottom;
+            int startWidth, startHeight, right, bottom;
             public boolean onTouch(View v, MotionEvent e) {
                 switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        downX=e.getRawX(); downY=e.getRawY(); startWidth=width;
-                        startHeight=card.getHeight(); bottom=y+startHeight; return true;
+                        downX=e.getRawX(); downY=e.getRawY();
+                        startWidth=width; startHeight=card.getHeight();
+                        // 左上角缩放：固定右边和下边，向左、向上拉动时变大
+                        right=x+startWidth; bottom=y+startHeight;
+                        return true;
                     case MotionEvent.ACTION_MOVE:
-                        width=Math.min(screenWidth-2*edge, Math.max(dp(220),startWidth+Math.round(e.getRawX()-downX)));
-                        preferredHeight=Math.min(screenHeight-2*edge,Math.max(dp(140),startHeight+Math.round(downY-e.getRawY())));
+                        int newWidth=clampWidth(startWidth+Math.round(downX-e.getRawX()));
+                        int newHeight=clampHeight(startHeight+Math.round(downY-e.getRawY()));
+                        width=newWidth; preferredHeight=newHeight;
                         moved=true;
-                        position(x,bottom-preferredHeight);
+                        position(right-newWidth,bottom-newHeight);
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (preferredHeight>0) {
-                            float density=host.getResources().getDisplayMetrics().density;
-                            placement.edit().putInt("widthDp",Math.round(width/density))
-                                    .putInt("heightDp",Math.round(preferredHeight/density)).apply();
-                        }
+                        persistSize();
                         return true;
                     default: return true;
                 }
@@ -139,6 +140,21 @@ final class LookupCard {
             if (b-t != ob-ot) align();
         });
         align();
+    }
+
+    private int clampWidth(int value) {
+        return Math.min(screenWidth - 2 * edge, Math.max(dp(220), value));
+    }
+
+    private int clampHeight(int value) {
+        return Math.min(screenHeight - 2 * edge, Math.max(dp(140), value));
+    }
+
+    private void persistSize() {
+        if (preferredHeight <= 0) return;
+        float density = host.getResources().getDisplayMetrics().density;
+        placement.edit().putInt("widthDp", Math.round(width / density))
+                .putInt("heightDp", Math.round(preferredHeight / density)).apply();
     }
 
     private void align() {
