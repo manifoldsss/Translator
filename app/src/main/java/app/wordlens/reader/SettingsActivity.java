@@ -1,0 +1,130 @@
+package app.wordlens.reader;
+
+import android.app.Activity;
+import android.content.SharedPreferences;
+import android.os.Bundle;
+import android.text.InputType;
+import android.widget.EditText;
+import android.widget.TextView;
+import android.widget.Button;
+import android.content.*;
+import android.net.Uri;
+import android.os.Build;
+import android.provider.Settings;
+
+public final class SettingsActivity extends Activity {
+    private Panel panel;
+    private EditText base, model, secret;
+    private TextView status;
+    private Button bubble;
+    private Button pickerSettings;
+    private final BroadcastReceiver bubbleState = new BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) { updateBubble(); }
+    };
+
+    @Override public void onCreate(Bundle state) {
+        super.onCreate(state);
+        setTitle("句中词 · 翻译设置");
+        panel = new Panel(this);
+        panel.action("查询历史与用量", v -> startActivity(new Intent(this, HistoryActivity.class)));
+        panel.text("划词悬浮球", 22, true);
+        panel.text("点「译」翻译剪贴板。开启下方的点选服务后，可以直接点帖子或评论正文。", 15, false);
+        bubble = panel.action("", v -> toggleBubble());
+        panel.text("点选正文", 20, true);
+        panel.text("在系统无障碍设置中开启「句中词 · 点选正文」。之后点悬浮球，再点正文，所点文字会发给你的翻译服务。", 15, false);
+        pickerSettings = panel.action("", v -> {
+            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+            catch (ActivityNotFoundException e) { status.setText("请在系统无障碍设置中找到「句中词 · 点选正文」。"); }
+        });
+        panel.text("翻译服务", 25, true);
+        panel.text("填写兼容 Chat Completions 的服务。点「翻译」后，选中的文字会发送给此服务。", 16, false);
+        SharedPreferences p = Account.prefs(this);
+        base = field("API 根地址", 101, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        base.setText(p.getString("base", Account.DEFAULT_BASE));
+        model = field("模型名称", 102, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        model.setText(p.getString("model", ""));
+        model.setHint("填写服务商提供的模型 ID");
+        secret = field("API Key", 103, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        secret.setSaveEnabled(false);
+        secret.setHint(p.contains("secret") ? "已保存，留空沿用" : "输入自己的 API Key");
+        status = panel.text("", 15, false);
+        status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
+        panel.action("保存设置", v -> save());
+        panel.text("使用方法", 18, true);
+        panel.text("也可以把正文分享到「句中词」，或选中英文后点「翻译」。在原文中点词可查看语境义与详细学习。", 16, false);
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        pickerSettings.setText(PassagePicker.available() ? "点选服务已开启 · 管理" : "去开启点选服务");
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        IntentFilter filter = new IntentFilter(BubbleService.CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(bubbleState, filter, RECEIVER_NOT_EXPORTED);
+        else registerReceiver(bubbleState, filter);
+        updateBubble();
+    }
+
+    @Override protected void onStop() { unregisterReceiver(bubbleState); super.onStop(); }
+
+    private void updateBubble() { bubble.setText(BubbleService.running() ? "关闭悬浮球" : "开启悬浮球"); }
+
+    private void toggleBubble() {
+        if (BubbleService.running()) { stopService(new Intent(this, BubbleService.class)); return; }
+        if (Settings.canDrawOverlays(this)) { startBubble(); return; }
+        try {
+            startActivityForResult(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                    Uri.parse("package:" + getPackageName())), 71);
+        } catch (ActivityNotFoundException e) {
+            status.setText("请在系统设置中允许「句中词」显示在其他应用上层。");
+        }
+    }
+
+    private void startBubble() {
+        Intent service = new Intent(this, BubbleService.class);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(service); else startService(service);
+    }
+
+    @Override protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code == 71 && Settings.canDrawOverlays(this)) startBubble();
+    }
+
+    private EditText field(String name, int id, int type) {
+        TextView label = panel.text(name, 15, true);
+        EditText field = new EditText(this);
+        field.setId(id);
+        label.setLabelFor(id);
+        field.setInputType(type);
+        field.setSingleLine(true);
+        panel.body.addView(field);
+        return field;
+    }
+
+    private void save() {
+        String url;
+        try { url = Account.normalizeBase(base.getText().toString()); }
+        catch (IllegalArgumentException e) { base.setError("请输入有效的 HTTPS 地址"); return; }
+        String name = model.getText().toString().trim();
+        if (name.isEmpty()) { model.setError("请输入模型 ID"); return; }
+        String token = secret.getText().toString().trim();
+        try {
+            if (token.isEmpty()) {
+                Account old = Account.load(this);
+                if (old == null || !old.base.equals(url)) {
+                    secret.setError("请为这个服务地址输入 API Key"); return;
+                }
+                token = old.token;
+            }
+            new Account(url, name, token).save(this);
+            secret.setText("");
+            secret.setHint("已保存，留空沿用");
+            status.setText("设置已保存。");
+            if (getCallingActivity() != null) { setResult(RESULT_OK); finish(); }
+        } catch (Exception e) {
+            status.setText("未能保存密钥，请重新输入 API Key 后保存。");
+        }
+    }
+}

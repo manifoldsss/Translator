@@ -1,0 +1,15 @@
+plugins {
+    id 'com.android.application' version '9.1.1'
+}
+
+android {
+    namespace 'app.wordlens.reader'
+    compileSdk { version = release(37) { it.minorApiLevel = 0 } }
+    defaultConfig {
+        applicationId 'app.wordlens.reader'
+        minSdk 23
+        targetSdk 35
+        versionCode 6
+        versionName '0.6'
+    }
+}

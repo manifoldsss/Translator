@@ -1,0 +1,3 @@
+<resources>
+    <string name="picker_description">点悬浮球后，再点要翻译的正文。句中词读取所点位置的文字，并发给你配置的翻译服务。</string>
+</resources>
