@@ -19,6 +19,7 @@ final class LookupCard {
     private final LinearLayout card;
     private final int safeHeight, edge, width;
     private int bottomGap;
+    private View navigationBackdrop;
     private int preferredHeight;
     private final SharedPreferences placement;
 
@@ -134,8 +135,54 @@ final class LookupCard {
                 && window.getAttributes().type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
             // Some devices lay out accessibility overlays against the full display frame.
             card.getViewTreeObserver().addOnGlobalLayoutListener(this::keepOverlayAboveNavigation);
+            card.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
+                if (focused) showNavigationBackdrop();
+                else removeNavigationBackdrop();
+            });
+            card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View view) {}
+                @Override public void onViewDetachedFromWindow(View view) {
+                    removeNavigationBackdrop();
+                }
+            });
         }
         align();
+    }
+
+    private void showNavigationBackdrop() {
+        if (Build.VERSION.SDK_INT < 30 || navigationBackdrop != null
+                || !android.provider.Settings.canDrawOverlays(host)) return;
+        WindowManager manager = host.getSystemService(WindowManager.class);
+        WindowMetrics metrics = manager.getCurrentWindowMetrics();
+        int height = metrics.getWindowInsets().getInsets(WindowInsets.Type.navigationBars()).bottom;
+        if (height == 0 || metrics.getWindowInsets().isVisible(WindowInsets.Type.ime())) return;
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(-1, height,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                android.graphics.PixelFormat.TRANSLUCENT);
+        params.gravity = Gravity.BOTTOM;
+        params.setFitInsetsTypes(0);
+        params.setTitle("WordLens navigation backdrop");
+        // Keep the window within Android's allowed opacity for touches passing through app overlays.
+        params.alpha = Build.VERSION.SDK_INT >= 31
+                ? Math.min(.8f, host.getSystemService(android.hardware.input.InputManager.class)
+                        .getMaximumObscuringOpacityForTouch()) : .8f;
+        View backdrop = new View(host);
+        backdrop.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        backdrop.setBackgroundColor(0xff757575);
+        try {
+            manager.addView(backdrop, params);
+            navigationBackdrop = backdrop;
+        } catch (WindowManager.BadTokenException | SecurityException e) {
+            // Navigation remains usable when Android declines the decorative overlay.
+        }
+    }
+
+    private void removeNavigationBackdrop() {
+        if (navigationBackdrop == null) return;
+        host.getSystemService(WindowManager.class).removeViewImmediate(navigationBackdrop);
+        navigationBackdrop = null;
     }
 
     private void keepOverlayAboveNavigation() {
