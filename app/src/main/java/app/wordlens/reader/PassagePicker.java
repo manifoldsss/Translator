@@ -88,7 +88,7 @@ public final class PassagePicker extends AccessibilityService {
         if (overlay != null) return;
         FrameLayout layer = new FrameLayout(this);
         layer.setContentDescription("点一下要翻译的正文");
-        layer.setBackgroundColor(0x09005246);
+        layer.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         layer.setFocusableInTouchMode(true);
         layer.setOnKeyListener((v, key, event) -> {
             if (key != KeyEvent.KEYCODE_BACK && key != KeyEvent.KEYCODE_ESCAPE) return false;
@@ -124,7 +124,7 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText("点正文翻译 · 右侧滑动");
+        hint.setText("点正文翻译 · 两侧滑动");
         // 只有用户主动长按时才记录一次结构诊断（不含正文）
         hint.setOnLongClickListener(v -> {
             diagnosticTap = true;
@@ -148,7 +148,7 @@ public final class PassagePicker extends AccessibilityService {
         WindowManager.LayoutParams layout = new WindowManager.LayoutParams(
                 Math.max(dp(160), getResources().getDisplayMetrics().widthPixels - dp(72)), -1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
-        layout.gravity = Gravity.LEFT | Gravity.TOP;
+        layout.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
         layout.setTitle("句中词 · 点选正文");
         try {
             getSystemService(WindowManager.class).addView(layer, layout);
@@ -213,7 +213,7 @@ public final class PassagePicker extends AccessibilityService {
                 }
             }
             if (text == null || text.length() > PassageOcr.SHORT_LIMIT) {
-                startOcr(root, x, y, text != null);
+                startOcr(root, x, y, text);
                 return;
             }
         }
@@ -224,7 +224,7 @@ public final class PassagePicker extends AccessibilityService {
         showResult(text);
     }
 
-    private void startOcr(AccessibilityNodeInfo root, int x, int y, boolean longPost) {
+    private void startOcr(AccessibilityNodeInfo root, int x, int y, String source) {
         if (Build.VERSION.SDK_INT < 30 || root == null || root.getWindow() == null) {
             retryHint("当前窗口无法截图取词，可使用剪贴板。");
             return;
@@ -272,7 +272,7 @@ public final class PassagePicker extends AccessibilityService {
                         if (section != screen) section.recycle();
                         screen.recycle();
                         session.setAlpha(1f);
-                        PassageOcr.read(pixels, x - crop.left, y - crop.top, longPost, dp(16),
+                        PassageOcr.read(pixels, x - crop.left, y - crop.top, source, dp(16),
                                 (text, error) -> finishOcr(session, text, error));
                     } catch (RuntimeException e) { onFailure(-1); }
                 }

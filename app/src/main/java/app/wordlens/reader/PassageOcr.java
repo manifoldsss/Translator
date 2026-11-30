@@ -16,7 +16,7 @@ final class PassageOcr {
         void accept(String text, String error);
     }
 
-    static void read(Bitmap pixels, int x, int y, boolean longPost, int tolerance, Result result) {
+    static void read(Bitmap pixels, int x, int y, String source, int tolerance, Result result) {
         TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         try {
             recognizer.process(InputImage.fromBitmap(pixels, 0)).addOnCompleteListener(task -> {
@@ -29,7 +29,8 @@ final class PassageOcr {
                         if (hit != null) {
                             List<Text.TextBlock> nearby = passageBlocks(page, hit, tolerance);
                             text = format(nearby);
-                            if (longPost || text.length() > SHORT_LIMIT) text = paragraphAt(hit, y);
+                            if (source != null || text.length() > SHORT_LIMIT)
+                                text = paragraphAt(nearby, hit, y, source);
                         }
                         result.accept(text.trim(), null);
                     }
@@ -45,18 +46,28 @@ final class PassageOcr {
         }
     }
 
-    private static String paragraphAt(Text.TextBlock hit, int y) {
-        List<Text.Line> lines = hit.getLines();
+    private static String paragraphAt(List<Text.TextBlock> nearby, Text.TextBlock hit, int y, String source) {
+        List<Text.Line> lines = new ArrayList<>();
         int target = 0, distance = Integer.MAX_VALUE;
-        for (int i = 0; i < lines.size(); i++) {
-            Rect b = lines.get(i).getBoundingBox();
-            if (b == null) continue;
-            int d = Math.abs(b.centerY() - y);
-            if (d < distance) { distance = d; target = i; }
+        int columnRight = 0;
+        for (Text.TextBlock block : nearby) {
+            for (Text.Line line : block.getLines()) {
+                Rect b = line.getBoundingBox();
+                if (b == null) continue;
+                if (block == hit && Math.abs(b.centerY() - y) < distance) {
+                    distance = Math.abs(b.centerY() - y);
+                    target = lines.size();
+                }
+                lines.add(line);
+                columnRight = Math.max(columnRight, b.right);
+            }
         }
+        if (lines.isEmpty()) return "";
+        String original = originalParagraph(source, lines.get(target).getText());
+        if (original != null) return original;
         int start = target, end = target;
-        while (start > 0 && sameParagraph(lines.get(start - 1), lines.get(start))) start--;
-        while (end + 1 < lines.size() && sameParagraph(lines.get(end), lines.get(end + 1))) end++;
+        while (start > 0 && sameParagraph(lines.get(start - 1), lines.get(start), columnRight)) start--;
+        while (end + 1 < lines.size() && sameParagraph(lines.get(end), lines.get(end + 1), columnRight)) end++;
         OcrParagraphs result = new OcrParagraphs();
         for (Text.Line line : lines.subList(start, end + 1)) {
             Rect b = line.getBoundingBox();
@@ -66,9 +77,26 @@ final class PassageOcr {
         return result.toString();
     }
 
-    private static boolean sameParagraph(Text.Line previous, Text.Line current) {
+    static String originalParagraph(String source, String anchor) {
+        if (source == null || anchor.trim().length() < 6 || !source.contains("\n")) return null;
+        String match = null;
+        String needle = anchor.trim().replaceAll("\\s+", " ");
+        for (String part : source.split("\\r?\\n+")) {
+            if (!part.trim().replaceAll("\\s+", " ").contains(needle)) continue;
+            if (match != null) return null;
+            match = part.trim();
+        }
+        return match;
+    }
+
+    private static boolean sameParagraph(Text.Line previous, Text.Line current, int columnRight) {
         Rect a = previous.getBoundingBox(), b = current.getBoundingBox();
-        return a != null && b != null && b.top - a.bottom <= 0.8 * Math.max(a.height(), b.height());
+        int height = Math.max(a.height(), b.height());
+        if (b.top < a.centerY() || b.top - a.bottom > 0.8 * height) return false;
+        if (current.getText().trim().matches("^(?:[•●▪]|(?:[-*]|[0-9]{1,3}[.)])\\s).*")) return false;
+        if (b.left - a.left > height) return false;
+        boolean shortLastLine = columnRight - a.right > Math.max(2 * height, (columnRight - a.left) / 4);
+        return !shortLastLine || !previous.getText().trim().matches(".*[.!?。！？][’”\\\")\\]]*$");
     }
 
     private static List<Text.TextBlock> passageBlocks(Text page, Text.TextBlock hit, int tolerance) {
