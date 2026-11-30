@@ -1,6 +1,8 @@
 package app.wordlens.reader;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
 import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.Color;
@@ -30,8 +32,12 @@ public final class PassagePicker extends AccessibilityService {
     private static PassagePicker connected;
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout overlay;
+    private WindowManager.LayoutParams overlayParams;
     private TextView hint;
     private Dialog resultCard;
+    private static final long ARM_DELAY = 700;
+    private boolean awaitingArm;
+    private final Runnable arm = this::armNow;
     private final Runnable timeout = this::dismiss;
 
     private static final String TAG = "WordLensTree";
@@ -53,7 +59,11 @@ public final class PassagePicker extends AccessibilityService {
 
     @Override protected void onServiceConnected() { connected = this; }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        // A tap on the picker is the only trigger for retrieving window content.
+        // 拖动收起遮罩后，等滚动停下来再自动回到取词模式
+        if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED && awaitingArm) {
+            main.removeCallbacks(arm);
+            main.postDelayed(arm, ARM_DELAY);
+        }
     }
     @Override public void onInterrupt() { dismiss(); }
     @Override public boolean onUnbind(Intent intent) {
@@ -80,10 +90,32 @@ public final class PassagePicker extends AccessibilityService {
             if (event.getAction() == KeyEvent.ACTION_UP) dismiss();
             return true;
         });
-        layer.setOnTouchListener((v, event) -> {
-            if (event.getActionMasked() == MotionEvent.ACTION_UP)
-                pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
-            return true;
+        layer.setOnTouchListener(new View.OnTouchListener() {
+            float downX, downY;
+            boolean moved;
+            @Override public boolean onTouch(View v, MotionEvent event) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getRawX(); downY = event.getRawY(); moved = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (!moved && Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > dp(8))
+                            moved = true;
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (moved) {
+                            float x1 = downX, y1 = downY, x2 = event.getRawX(), y2 = event.getRawY();
+                            dismiss(false);              // 立刻收起，之后完全跟手
+                            replayScroll(x1, y1, x2, y2); // 把这一下补上
+                            armLater();                   // 滚停后自动回到取词
+                        } else {
+                            pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
+                        }
+                        return true;
+                    default:
+                        return true;
+                }
+            }
         });
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -94,7 +126,7 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText("点帖子或评论正文");
+        hint.setText("点文字取词 · 拖动可滚动");
         hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         hint.setTextSize(15);
         hint.setTextColor(Panel.INK);
@@ -112,6 +144,7 @@ public final class PassagePicker extends AccessibilityService {
         WindowManager.LayoutParams layout = new WindowManager.LayoutParams(-1, -1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
         layout.setTitle("句中词 · 点选正文");
+        overlayParams = layout;
         try {
             getSystemService(WindowManager.class).addView(layer, layout);
             overlay = layer;
@@ -134,13 +167,46 @@ public final class PassagePicker extends AccessibilityService {
         bar.addView(b);
     }
 
-    private void dismiss() {
+    private void dismiss() { dismiss(true); }
+
+    private void dismiss(boolean showBall) {
         main.removeCallbacks(timeout);
+        main.removeCallbacks(arm);
+        awaitingArm = false;
         if (overlay == null) return;
         if (overlay.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(overlay);
         overlay = null;
         hint = null;
-        BubbleService.showBall(true);
+        overlayParams = null;
+        if (showBall) BubbleService.showBall(true);
+    }
+
+    /**
+     * 拖动时立刻收起遮罩，让下层应用自己滚（跟手、有惯性）；
+     * 这一下手势已经落在遮罩上，所以补发一次同样的滑动，免得"拖了没反应"。
+     */
+    private void replayScroll(float fromX, float fromY, float toX, float toY) {
+        Path path = new Path();
+        path.moveTo(fromX, fromY);
+        path.lineTo(toX, toY);
+        try {
+            dispatchGesture(new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(path, 0, 120))
+                    .build(), null, null);
+        } catch (RuntimeException ignored) { }
+    }
+
+    /** 滚动停下（700ms 没有新的滚动事件）后自动回到取词模式。 */
+    private void armLater() {
+        awaitingArm = true;
+        main.removeCallbacks(arm);
+        main.postDelayed(arm, ARM_DELAY);
+    }
+
+    private void armNow() {
+        if (!awaitingArm) return;
+        awaitingArm = false;
+        open();
     }
 
     private void pick(int x, int y) {
