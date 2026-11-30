@@ -34,6 +34,7 @@ final class LookupCard {
 
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         card = new LinearLayout(host);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable surface = new GradientDrawable();
@@ -82,7 +83,11 @@ final class LookupCard {
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         preferredHeight = clampHeight(startHeight + Math.round(downY - e.getRawY()));
-                        align();
+                        ViewGroup.LayoutParams layout = card.getLayoutParams();
+                        if (layout.height != preferredHeight) {
+                            layout.height = preferredHeight;
+                            card.setLayoutParams(layout);
+                        }
                         return true;
                     case MotionEvent.ACTION_UP:
                         persistHeight();
@@ -101,16 +106,6 @@ final class LookupCard {
         close.setContentDescription(host.getString(R.string.close));
         close.setOnClickListener(v -> host.finish());
         bar.addView(close, new FrameLayout.LayoutParams(dp(44), dp(40), Gravity.END));
-        TextView engine = new TextView(host);
-        engine.setTextColor(Panel.TEAL);
-        engine.setTextSize(12);
-        engine.setSingleLine(true);
-        engine.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        engine.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        FrameLayout.LayoutParams engineLocation = new FrameLayout.LayoutParams(
-                Math.max(0, Math.min(dp(104), headerSideWidth - dp(16))), dp(40), Gravity.START);
-        engineLocation.leftMargin = dp(16);
-        bar.addView(engine, engineLocation);
         card.addView(bar, new LinearLayout.LayoutParams(-1, dp(40)));
 
         ScrollView scroll = new ScrollView(host) {
@@ -122,9 +117,13 @@ final class LookupCard {
         };
         panel = new Panel(host, scroll, true);
         panel.readingBack = back;
-        panel.engineLabel = engine;
         card.addView(scroll);
-        window.setContentView(card);
+        // Resize the bottom-aligned view without resizing the Android window on every drag event.
+        FrameLayout root = new FrameLayout(host);
+        root.setOnClickListener(v -> host.finish());
+        card.setClickable(true);
+        root.addView(card, new FrameLayout.LayoutParams(-1, preferredHeight > 0 ? preferredHeight : -2, Gravity.BOTTOM));
+        window.setContentView(root);
         card.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
             if (focused) hideNavigation();
         });
@@ -187,7 +186,7 @@ final class LookupCard {
                 params.setFitInsetsIgnoringVisibility(false);
             }
         }
-        int targetHeight = preferredHeight > 0 ? preferredHeight : WindowManager.LayoutParams.WRAP_CONTENT;
+        int targetHeight = WindowManager.LayoutParams.MATCH_PARENT;
         int gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         if (!fitChanged && params.width == width && params.height == targetHeight
                 && params.gravity == gravity && params.x == 0 && params.y == 0) return;

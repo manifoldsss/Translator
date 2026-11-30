@@ -12,7 +12,6 @@ import java.util.List;
 
 final class PassageOcr {
     static final int SHORT_LIMIT = 500;
-    private static final int MAX_VISIBLE_PARAGRAPH_LINES = 8;
     interface Result {
         void accept(Passage passage, String error);
     }
@@ -94,13 +93,7 @@ final class PassageOcr {
             int end = start + 1;
             while (end < lines.size() && sameParagraph(lines.get(end - 1), lines.get(end), columnRight)) end++;
             boolean tapped = target >= start && target < end;
-            int first = start, last = end;
-            if (end - start > MAX_VISIBLE_PARAGRAPH_LINES) {
-                if (tapped) first = Math.min(Math.max(start, target - MAX_VISIBLE_PARAGRAPH_LINES / 2),
-                        end - MAX_VISIBLE_PARAGRAPH_LINES);
-                last = first + MAX_VISIBLE_PARAGRAPH_LINES;
-            }
-            String text = tapped && original != null ? original : format(lines.subList(first, last));
+            String text = tapped && original != null ? original : format(lines.subList(start, end));
             if (!text.isEmpty() && !PassagePicker.isChrome(text) && text.length() <= 6000) {
                 if (tapped) selected = paragraphs.size();
                 paragraphs.add(text);

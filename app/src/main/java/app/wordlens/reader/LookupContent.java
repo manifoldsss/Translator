@@ -195,7 +195,6 @@ final class LookupContent {
     private void draw() {
         panel.body.removeAllViews();
         Selection sel = session.selection;
-        panel.engineLabel.setText(session.google ? panel.host.getString(R.string.google_offline) : "LLM");
         if (session.awaitingConfirmation) {
             panel.readingBack.setVisibility(View.GONE);
             panel.text(panel.host.getString(session.google ? R.string.confirm_offline : R.string.confirm_llm), 14, true);
