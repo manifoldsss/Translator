@@ -19,7 +19,7 @@ final class Panel {
     static final int INK = 0xff172e31, TEAL = 0xff126d64;
 
     Panel(Activity host) {
-        this(host,"句中词 · 翻译设置");
+        this(host,host.getString(R.string.settings_title));
     }
     Panel(Activity host,String heading) {
         this(host, new ScrollView(host), false);

@@ -28,6 +28,7 @@ public final class BubbleService extends Service {
     private static final int EDGE_GAP_DP = 12;
     /** 闲置时半透明，按住时恢复不透明。 */
     private static final float IDLE_ALPHA = 0.42f;
+    private String ui(int id) { return AppLanguage.context(this).getString(id); }
     static boolean running() { return active != null; }
 
     private Notification notification() {
@@ -35,14 +36,14 @@ public final class BubbleService extends Service {
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager.class).createNotificationChannel(
-                    new NotificationChannel(channel, "划词悬浮球", NotificationManager.IMPORTANCE_LOW));
+                    new NotificationChannel(channel, ui(R.string.bubble_title), NotificationManager.IMPORTANCE_LOW));
             builder = new Notification.Builder(this, channel);
         } else builder = new Notification.Builder(this);
         PendingIntent close = PendingIntent.getService(this, 0, new Intent(this, BubbleService.class)
                 .setAction(STOP), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        return builder.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle("句中词悬浮球")
-                .setContentText("轻点「译」打开翻译").setOngoing(true)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, "关闭悬浮球", close).build();
+        return builder.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle(ui(R.string.bubble_notification))
+                .setContentText(ui(R.string.bubble_notification_text)).setOngoing(true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, ui(R.string.bubble_close), close).build();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
@@ -61,12 +62,12 @@ public final class BubbleService extends Service {
                     PixelFormat.TRANSLUCENT);
             position.gravity = Gravity.TOP | Gravity.LEFT;
             ball = new TextView(this);
-            ball.setText("译");
+            ball.setText(ui(R.string.bubble_glyph));
             ball.setTextSize(19);
             ball.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             ball.setGravity(Gravity.CENTER);
             ball.setTextColor(0xffffffff);
-            ball.setContentDescription("翻译，拖动后自动贴边");
+            ball.setContentDescription(ui(R.string.bubble_drag));
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
             bg.setColor(Panel.TEAL);
@@ -76,7 +77,7 @@ public final class BubbleService extends Service {
             restorePosition();
             ball.setOnClickListener(v -> {
                 if (PassagePicker.beginPicking()) return;
-                Toast.makeText(this, "点选服务已被系统关闭（更新应用后常见），请到设置里重新开启",
+                Toast.makeText(this, ui(R.string.picker_disconnected),
                         Toast.LENGTH_LONG).show();
                 int[] xy = new int[2];
                 ball.getLocationOnScreen(xy);
@@ -119,10 +120,17 @@ public final class BubbleService extends Service {
             active = this;
             signal();
         } catch (RuntimeException e) {
-            Toast.makeText(this,"悬浮球未能显示，请检查悬浮窗权限。",Toast.LENGTH_LONG).show();
+            Toast.makeText(this,ui(R.string.bubble_failed),Toast.LENGTH_LONG).show();
             stopSelf();
         }
         return START_NOT_STICKY;
+    }
+
+    static void refreshLanguage() {
+        if (active == null) return;
+        active.ball.setText(active.ui(R.string.bubble_glyph));
+        active.ball.setContentDescription(active.ui(R.string.bubble_drag));
+        active.getSystemService(NotificationManager.class).notify(41, active.notification());
     }
 
     static void showBall(boolean show) {
@@ -174,6 +182,7 @@ public final class BubbleService extends Service {
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         if (active == this) {
+            refreshLanguage();
             cancelSnap();
             restorePosition();
             windows.updateViewLayout(ball, position);

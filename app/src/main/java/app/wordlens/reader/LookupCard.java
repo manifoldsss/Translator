@@ -51,8 +51,8 @@ final class LookupCard {
         TextView back = new TextView(host);
         int headerSideWidth = Math.max(0, width / 2 - dp(34));
         int backWidth = Math.max(0, Math.min(dp(88), headerSideWidth - dp(44)));
-        back.setText(backWidth >= dp(80) ? "← 返回原文" : "←");
-        back.setContentDescription("返回原文");
+        back.setText(backWidth >= dp(80) ? host.getString(R.string.back_source_arrow) : "←");
+        back.setContentDescription(host.getString(R.string.back_source));
         back.setSingleLine(true);
         back.setTextColor(Panel.TEAL);
         back.setTextSize(15);
@@ -65,7 +65,7 @@ final class LookupCard {
 
         // 顶部横杠只负责上下调高度
         FrameLayout grip = new FrameLayout(host);
-        grip.setContentDescription("上下拖动调整卡片高度");
+        grip.setContentDescription(host.getString(R.string.resize_card));
         View line = new View(host);
         GradientDrawable shape = new GradientDrawable();
         shape.setColor(0xff9bb5a9);
@@ -100,7 +100,7 @@ final class LookupCard {
         close.setTextColor(0xff51665e);
         close.setTextSize(22);
         close.setGravity(Gravity.CENTER);
-        close.setContentDescription("关闭");
+        close.setContentDescription(host.getString(R.string.close));
         close.setOnClickListener(v -> closeCard.run());
         bar.addView(close, new FrameLayout.LayoutParams(dp(44), dp(40), Gravity.END));
         TextView engine = new TextView(host);

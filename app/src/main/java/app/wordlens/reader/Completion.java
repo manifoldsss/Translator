@@ -56,7 +56,7 @@ final class Completion {
         if (active != null) active.disconnect();
     }
 
-    String run(Account account, Selection selection, int offset, boolean study, String source, String target)
+    String run(android.content.Context context, Account account, Selection selection, int offset, boolean study, String source, String target)
             throws Exception {
         String instructions;
         String payload;
@@ -103,9 +103,9 @@ final class Completion {
             try (OutputStream out = c.getOutputStream()) { out.write(data); }
             int code = c.getResponseCode();
             if (code < 200 || code >= 300) {
-                String reason = code == 401 || code == 403 ? "请检查 API Key 和模型权限"
-                        : code == 429 ? "请检查额度或稍后再试" : "请检查服务地址、模型和服务状态";
-                throw new ServiceError("服务返回 HTTP " + code + "，" + reason + "。");
+                String reason = code == 401 || code == 403 ? context.getString(R.string.http_permission)
+                        : code == 429 ? context.getString(R.string.http_rate) : context.getString(R.string.http_service);
+                throw new ServiceError(context.getString(R.string.http_error, code, reason));
             }
             try (InputStream stream = c.getInputStream()) {
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -113,7 +113,7 @@ final class Completion {
                 int count;
                 while ((count = stream.read(buffer)) != -1) {
                     if (cancelled) throw new IOException();
-                    if (bytes.size() + count > 1024 * 1024) throw new ServiceError("服务响应过长。");
+                    if (bytes.size() + count > 1024 * 1024) throw new ServiceError(context.getString(R.string.response_long));
                     bytes.write(buffer, 0, count);
                 }
                 JSONObject response = new JSONObject(bytes.toString("UTF-8"));
@@ -125,7 +125,7 @@ final class Completion {
                 JSONObject first = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
                 Object content = first.opt("content");
                 if (!(content instanceof String) || ((String) content).trim().isEmpty())
-                    throw new ServiceError("模型返回了空答案，请检查模型或重试。");
+                    throw new ServiceError(context.getString(R.string.empty_model));
                 return ((String) content).trim();
             }
         } finally {

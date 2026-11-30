@@ -29,10 +29,18 @@ final class TranslationLanguages {
         SharedPreferences prefs = Account.prefs(context);
         String target = prefs.getString(TARGET, SYSTEM);
         return new TranslationLanguages(prefs.getString(SOURCE, "en"),
-                SYSTEM.equals(target) ? systemTarget() : target);
+                SYSTEM.equals(target) ? systemTarget(context) : target);
     }
 
-    static String systemTarget() {
+    static String systemTarget(Context context) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            android.os.LocaleList system = context.getSystemService(android.app.LocaleManager.class).getSystemLocales();
+            for (int i = 0; i < system.size(); i++) {
+                String language = TranslateLanguage.fromLanguageTag(system.get(i).getLanguage());
+                if (language != null) return language;
+            }
+            return "zh";
+        }
         Configuration configuration = Resources.getSystem().getConfiguration();
         if (Build.VERSION.SDK_INT >= 24) {
             android.os.LocaleList locales = configuration.getLocales();
@@ -47,24 +55,24 @@ final class TranslationLanguages {
         return "zh";
     }
 
-    String identifySource(String text) throws Exception {
+    String identifySource(Context context, String text) throws Exception {
         if (!AUTO.equals(source)) return source;
         LanguageIdentifier identifier = LanguageIdentification.getClient();
         try {
             String detected = Tasks.await(identifier.identifyLanguage(text), 10, TimeUnit.SECONDS);
             if (detected == null || "und".equals(detected))
-                throw new Completion.ServiceError("无法确定原文语言，请在翻译设置里手动选择。");
+                throw new Completion.ServiceError(context.getString(R.string.source_undetected));
             return detected;
         } finally {
             identifier.close();
         }
     }
 
-    static String name(String tag) {
-        if (AUTO.equals(tag)) return "自动识别";
-        if (SYSTEM.equals(tag)) return "跟随系统语言（" + name(systemTarget()) + "）";
-        if ("zh".equals(tag)) return "简体中文";
-        return Locale.forLanguageTag(tag).getDisplayName(Locale.SIMPLIFIED_CHINESE);
+    static String name(Context context, String tag) {
+        if (AUTO.equals(tag)) return context.getString(R.string.auto_detect);
+        if (SYSTEM.equals(tag)) return context.getString(R.string.follow_target, name(context, systemTarget(context)));
+        if ("zh".equals(tag)) return context.getString(R.string.simplified_chinese);
+        return Locale.forLanguageTag(tag).getDisplayName(context.getResources().getConfiguration().locale);
     }
 
     static String promptName(String tag) {

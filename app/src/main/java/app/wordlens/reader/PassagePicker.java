@@ -83,12 +83,14 @@ public final class PassagePicker extends AccessibilityService {
         if (resultCard != null) resultCard.dismiss();
     }
 
+    private String ui(int id, Object... args) { return AppLanguage.context(this).getString(id, args); }
+
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     private void open() {
         if (overlay != null) return;
         FrameLayout layer = new FrameLayout(this);
-        layer.setContentDescription("点一下要翻译的正文");
+        layer.setContentDescription(ui(R.string.tap_text_accessibility));
         layer.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         layer.setFocusableInTouchMode(true);
         layer.setOnKeyListener((v, key, event) -> {
@@ -130,23 +132,23 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText("点一下正文翻译");
+        hint.setText(ui(R.string.tap_text));
         // 只有用户主动长按时才记录一次结构诊断（不含正文）
         hint.setOnLongClickListener(v -> {
             diagnosticTap = true;
-            retryHint("诊断模式：点正文记录控件结构");
+            retryHint(ui(R.string.diagnostic_mode));
             return true;
         });
         hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         hint.setTextSize(15);
         hint.setTextColor(Panel.INK);
         bar.addView(hint, new LinearLayout.LayoutParams(0, -2, 1));
-        addAction(bar, "剪贴板", v -> {
+        addAction(bar, ui(R.string.clipboard), v -> {
             dismiss();
             startActivity(new Intent(this, ClipboardLookupActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
         });
-        addAction(bar, "取消", v -> dismiss());
+        addAction(bar, ui(R.string.cancel), v -> dismiss());
         FrameLayout.LayoutParams location = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
         location.leftMargin = location.rightMargin = dp(10);
         location.topMargin = dp(8);
@@ -154,7 +156,7 @@ public final class PassagePicker extends AccessibilityService {
         WindowManager.LayoutParams layout = new WindowManager.LayoutParams(-1, -1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
         layout.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
-        layout.setTitle("句中词 · 点选正文");
+        layout.setTitle(ui(R.string.picker_name));
         try {
             getSystemService(WindowManager.class).addView(layer, layout);
             overlay = layer;
@@ -162,7 +164,7 @@ public final class PassagePicker extends AccessibilityService {
             layer.requestFocus();
             main.postDelayed(timeout, 30000);
         } catch (RuntimeException e) {
-            Toast.makeText(this, "点选窗口未能打开。请检查点选服务是否已开启。", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, ui(R.string.picker_failed), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -196,7 +198,7 @@ public final class PassagePicker extends AccessibilityService {
             AccessibilityNodeInfo root = targetRoot(x, y);
             if (diagnose) {
                 if (root == null) {
-                    retryHint("点击位置没有可诊断的应用窗口。");
+                    retryHint(ui(R.string.diagnostic_no_window));
                 } else {
                     android.util.Log.d(TAG, "tap " + x + "," + y + " pkg=" + root.getPackageName());
                     traceNode(root, x, y, 0, new int[]{128});
@@ -207,7 +209,7 @@ public final class PassagePicker extends AccessibilityService {
                         Rect crop = ocrCrop(root, bounds, x, y);
                         android.util.Log.d(TAG, "OCR crop=" + crop + " window=" + bounds);
                     }
-                    retryHint("已记录本次点击的结构。再点正文可翻译。");
+                    retryHint(ui(R.string.diagnostic_done));
                 }
                 return;
             }
@@ -230,7 +232,7 @@ public final class PassagePicker extends AccessibilityService {
             }
         }
         catch (SecurityException e) {
-            pickFailed("系统未提供正文。可改用剪贴板。");
+            pickFailed(ui(R.string.accessibility_no_text));
             return;
         }
         showResult(text);
@@ -238,7 +240,7 @@ public final class PassagePicker extends AccessibilityService {
 
     private void startOcr(AccessibilityNodeInfo root, int x, int y, String source) {
         if (Build.VERSION.SDK_INT < 30 || root == null || root.getWindow() == null) {
-            pickFailed("当前窗口无法截图取词，可使用剪贴板。");
+            pickFailed(ui(R.string.screenshot_unavailable));
             return;
         }
         AccessibilityWindowInfo window = root.getWindow();
@@ -246,12 +248,12 @@ public final class PassagePicker extends AccessibilityService {
         window.getBoundsInScreen(bounds);
         Rect crop = ocrCrop(root, bounds, x, y);
         if (crop == null) {
-            pickFailed("此点附近没有可安全识别的区域，请换一行。");
+            pickFailed(ui(R.string.screenshot_unsafe_region));
             return;
         }
         FrameLayout session = overlay;
         recognizing = true;
-        retryHint("正在识别正文…");
+        retryHint(ui(R.string.recognizing_text));
         boolean byWindow = Build.VERSION.SDK_INT >= 34;
         // A window capture excludes accessibility overlays. Hide only for the older display capture.
         if (!byWindow) session.setAlpha(0f);
@@ -259,12 +261,12 @@ public final class PassagePicker extends AccessibilityService {
             if (overlay != session) return;
             AccessibilityNodeInfo current = targetRoot(x, y);
             if (current == null || current.getWindowId() != root.getWindowId()) {
-                finishOcr(session, null, "页面已变化，请重新点选");
+                finishOcr(session, null, ui(R.string.page_changed));
                 return;
             }
             TakeScreenshotCallback callback = new TakeScreenshotCallback() {
                 @Override public void onFailure(int error) {
-                    finishOcr(session, null, "截图失败（" + error + "），可重试或使用剪贴板。");
+                    finishOcr(session, null, ui(R.string.screenshot_failed, error));
                 }
                 @Override public void onSuccess(ScreenshotResult shot) {
                     try (android.hardware.HardwareBuffer buffer = shot.getHardwareBuffer()) {
@@ -276,7 +278,7 @@ public final class PassagePicker extends AccessibilityService {
                         if (byWindow) src.offset(-bounds.left, -bounds.top);
                         if (!new Rect(0, 0, screen.getWidth(), screen.getHeight()).contains(src)) {
                             screen.recycle();
-                            finishOcr(session, null, "窗口大小已变化，请重试");
+                            finishOcr(session, null, ui(R.string.window_resized));
                             return;
                         }
                         android.graphics.Bitmap section = android.graphics.Bitmap.createBitmap(screen,
@@ -284,7 +286,7 @@ public final class PassagePicker extends AccessibilityService {
                         android.graphics.Bitmap pixels = section.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
                         if (section != screen) section.recycle();
                         screen.recycle();
-                        PassageOcr.read(PassagePicker.this, pixels, x - crop.left, y - crop.top, source, dp(16),
+                        PassageOcr.read(AppLanguage.context(PassagePicker.this), pixels, x - crop.left, y - crop.top, source, dp(16),
                                 (passage, error) -> finishOcr(session, passage, error));
                     } catch (RuntimeException e) { onFailure(-1); }
                 }
@@ -303,7 +305,7 @@ public final class PassagePicker extends AccessibilityService {
         recognizing = false;
         if (error != null) pickFailed(error);
         else if (passage == null)
-            pickFailed("这里没识别到正文。请点段落中的另一行。");
+            pickFailed(ui(R.string.no_text_near_tap));
         else showResult(passage.paragraphs, passage.index);
     }
 
@@ -372,10 +374,10 @@ public final class PassagePicker extends AccessibilityService {
     }
 
     private void showResult(List<String> paragraphs, int index) {
-        Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_Dialog_NoActionBar);
+        Dialog dialog = new Dialog(AppLanguage.context(this), android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         android.view.Window window = dialog.getWindow();
         window.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
-        window.setTitle("句中词 · 翻译卡片");
+        window.setTitle(ui(R.string.card_title));
         LookupCard card = new LookupCard(dialog.getContext(), window, dialog::dismiss);
         LookupContent content = new LookupContent(card.panel, () -> {
             startActivity(new Intent(this, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
@@ -391,7 +393,7 @@ public final class PassagePicker extends AccessibilityService {
         try {
             dialog.show();
         } catch (WindowManager.BadTokenException | SecurityException e) {
-            pickFailed("卡片未能显示。可重试或选剪贴板。");
+            pickFailed(ui(R.string.card_failed));
             return;
         }
         resultCard = dialog;

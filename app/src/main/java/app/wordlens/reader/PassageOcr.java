@@ -33,24 +33,24 @@ final class PassageOcr {
         if (script != OcrScripts.LATIN) {
             ModuleInstall.getClient(context).areModulesAvailable(recognizer).addOnCompleteListener(task -> {
                 if (task.isSuccessful() && task.getResult().areModulesAvailable()) {
-                    recognize(recognizer, pixels, x, y, source, tolerance, result);
+                    recognize(context, recognizer, pixels, x, y, source, tolerance, result);
                 } else {
                     recognizer.close();
                     pixels.recycle();
-                    result.accept(null, "请在句中词设置中下载" + script.label + "截图识字包。");
+                    result.accept(null, context.getString(R.string.ocr_missing, context.getString(script.label)));
                 }
             });
             return;
         }
-        recognize(recognizer, pixels, x, y, source, tolerance, result);
+        recognize(context, recognizer, pixels, x, y, source, tolerance, result);
     }
 
-    private static void recognize(TextRecognizer recognizer, Bitmap pixels, int x, int y,
+    private static void recognize(Context context, TextRecognizer recognizer, Bitmap pixels, int x, int y,
                                   String source, int tolerance, Result result) {
         try {
             recognizer.process(InputImage.fromBitmap(pixels, 0)).addOnCompleteListener(task -> {
                 try {
-                    if (!task.isSuccessful()) result.accept(null, "本机文字识别失败，请重试。");
+                    if (!task.isSuccessful()) result.accept(null, context.getString(R.string.ocr_failed));
                     else {
                         Text page = task.getResult();
                         Text.TextBlock hit = blockAt(page, x, y, tolerance);
@@ -66,7 +66,7 @@ final class PassageOcr {
         } catch (RuntimeException e) {
             recognizer.close();
             pixels.recycle();
-            result.accept(null, "本机文字识别失败，请重试。");
+            result.accept(null, context.getString(R.string.ocr_failed));
         }
     }
 

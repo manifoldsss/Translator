@@ -18,7 +18,7 @@ import java.util.Map;
 import java.util.Set;
 
 final class GoogleOffline {
-    static final String NAME = "Google 离线";
+    static final String NAME = "Google 离线"; // Stable identifier in existing saved records.
     static final String CACHE_ID = "mlkit";
     private static final Map<String, Task<Void>> downloads = new HashMap<>();
     private static final Map<String, Task<Void>> deletions = new HashMap<>();
@@ -68,17 +68,16 @@ final class GoogleOffline {
         return task != null && !task.isComplete();
     }
 
-    static String translate(String text, String source, String target) throws Exception {
+    static String translate(Context context, String text, String source, String target) throws Exception {
         String supportedSource = TranslateLanguage.fromLanguageTag(source);
         if (supportedSource == null)
-            throw new Completion.ServiceError("Google 离线暂不支持此原文语言，请换成 LLM 或手动选择。");
+            throw new Completion.ServiceError(context.getString(R.string.unsupported_offline_source));
         if (supportedSource.equals(target)) return text;
         Set<TranslateRemoteModel> installed = Tasks.await(downloadedModels(), 10, TimeUnit.SECONDS);
         for (String language : new String[]{supportedSource, target}) {
             if (!TranslateLanguage.ENGLISH.equals(language)
                     && !installed.contains(new TranslateRemoteModel.Builder(language).build())) {
-                throw new Completion.ServiceError("缺少" + TranslationLanguages.name(language)
-                        + "离线翻译包。请到句中词设置 → Google 离线翻译包下载。");
+                throw new Completion.ServiceError(context.getString(R.string.pack_missing, TranslationLanguages.name(context, language)));
             }
         }
         TranslatorOptions options = new TranslatorOptions.Builder()

@@ -9,10 +9,10 @@ import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 
 enum OcrScripts {
-    LATIN("拉丁文字"), CHINESE("中文"), JAPANESE("日文"), KOREAN("韩文");
+    LATIN(R.string.ocr_latin), CHINESE(R.string.ocr_chinese), JAPANESE(R.string.ocr_japanese), KOREAN(R.string.ocr_korean);
 
-    final String label;
-    OcrScripts(String label) { this.label = label; }
+    final int label;
+    OcrScripts(int label) { this.label = label; }
 
     static OcrScripts selected(Context context) {
         String saved = Account.prefs(context).getString("ocr_script", "");

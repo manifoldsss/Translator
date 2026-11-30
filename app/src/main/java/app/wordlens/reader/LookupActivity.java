@@ -8,6 +8,10 @@ public class LookupActivity extends Activity {
     private LookupContent content;
     boolean awaitingClipboard;
 
+    @Override protected void attachBaseContext(android.content.Context base) {
+        super.attachBaseContext(AppLanguage.context(base));
+    }
+
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         content = new LookupContent(new LookupCard(this).panel,
@@ -16,7 +20,7 @@ public class LookupActivity extends Activity {
         if (retained != null) { content.reattach(retained); return; }
         if (this instanceof ClipboardLookupActivity) {
             if (state == null) awaitingClipboard = true;
-            else showMessage("请关闭卡片，再点悬浮球重新查词。");
+            else showMessage(getString(R.string.clipboard_reopen));
             return;
         }
         boolean shared = Intent.ACTION_SEND.equals(getIntent().getAction());
@@ -26,7 +30,7 @@ public class LookupActivity extends Activity {
                 && getIntent().getClipData().getItemCount() > 0)
             selected = getIntent().getClipData().getItemAt(0).getText();
         if (shared && (selected == null || selected.toString().trim().matches("(?i)https?://\\S+"))) {
-            showMessage("分享中没有附带正文。请回到帖子，点「译」再点正文，或复制正文查词。");
+            showMessage(getString(R.string.shared_no_text));
             return;
         }
         begin(selected, state != null);
