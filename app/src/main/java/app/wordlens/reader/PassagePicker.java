@@ -31,6 +31,7 @@ public final class PassagePicker extends AccessibilityService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout overlay;
     private TextView hint;
+    private TextView crosshair;
     private Dialog resultCard;
     private boolean diagnosticTap;
     private boolean recognizing;
@@ -70,6 +71,7 @@ public final class PassagePicker extends AccessibilityService {
         } catch (RuntimeException ignored) { }
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (overlay != null && event.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED) resetTimeout();
     }
     @Override public void onInterrupt() { dismiss(); }
     @Override public boolean onUnbind(Intent intent) {
@@ -88,38 +90,13 @@ public final class PassagePicker extends AccessibilityService {
     private void open() {
         if (overlay != null) return;
         FrameLayout layer = new FrameLayout(this);
-        layer.setContentDescription("点一下要翻译的正文");
+        layer.setContentDescription("准星翻译工具");
         layer.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         layer.setFocusableInTouchMode(true);
-        int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         layer.setOnKeyListener((v, key, event) -> {
             if (key != KeyEvent.KEYCODE_BACK && key != KeyEvent.KEYCODE_ESCAPE) return false;
             if (event.getAction() == KeyEvent.ACTION_UP) dismiss();
             return true;
-        });
-        layer.setOnTouchListener(new View.OnTouchListener() {
-            float downX, downY;
-            boolean moved;
-            @Override public boolean onTouch(View v, MotionEvent event) {
-                if (recognizing) return true;
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        downX = event.getRawX(); downY = event.getRawY(); moved = false;
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        if (Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > touchSlop) moved = true;
-                        return true;
-                    case MotionEvent.ACTION_POINTER_DOWN:
-                        moved = true;
-                        return true;
-                    case MotionEvent.ACTION_UP:
-                        if (!moved && Math.hypot(event.getRawX() - downX, event.getRawY() - downY) <= touchSlop)
-                            pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
-                        return true;
-                    default:
-                        return true;
-                }
-            }
         });
         LinearLayout bar = new LinearLayout(this);
         bar.setGravity(Gravity.CENTER_VERTICAL);
@@ -130,11 +107,11 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText("中间点选\n两侧滑动");
+        hint.setText("拖动准星对准正文");
         // 只有用户主动长按时才记录一次结构诊断（不含正文）
         hint.setOnLongClickListener(v -> {
             diagnosticTap = true;
-            retryHint("诊断模式：点正文记录控件结构");
+            retryHint("诊断模式：点准星记录结构");
             return true;
         });
         hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -151,23 +128,97 @@ public final class PassagePicker extends AccessibilityService {
         location.leftMargin = location.rightMargin = dp(10);
         location.topMargin = dp(8);
         layer.addView(bar, location);
-        int screenWidth = getResources().getDisplayMetrics().widthPixels;
-        // Touches outside the picker go directly to the underlying app, including flings.
-        int scrollMargin = Math.min(dp(88), screenWidth / 5);
         WindowManager.LayoutParams layout = new WindowManager.LayoutParams(
-                screenWidth - 2 * scrollMargin, -1,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
+                Math.min(dp(360), getResources().getDisplayMetrics().widthPixels), -2,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
         layout.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
         layout.setTitle("句中词 · 点选正文");
         try {
             getSystemService(WindowManager.class).addView(layer, layout);
             overlay = layer;
+            addCrosshair();
             BubbleService.showBall(false);
             layer.requestFocus();
             main.postDelayed(timeout, 30000);
         } catch (RuntimeException e) {
+            dismiss();
             Toast.makeText(this, "点选窗口未能打开。请检查点选服务是否已开启。", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void addCrosshair() {
+        WindowManager windows = getSystemService(WindowManager.class);
+        int size = dp(48);
+        android.util.DisplayMetrics screen = getResources().getDisplayMetrics();
+        WindowManager.LayoutParams position = new WindowManager.LayoutParams(size, size,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT);
+        position.gravity = Gravity.LEFT | Gravity.TOP;
+        position.x = (screen.widthPixels - size) / 2;
+        position.y = (screen.heightPixels - size) / 2;
+        position.setTitle("句中词 · 翻译准星");
+
+        TextView target = new TextView(this);
+        target.setText("⊕");
+        target.setTextSize(26);
+        target.setGravity(Gravity.CENTER);
+        target.setTextColor(0xffffffff);
+        target.setContentDescription("翻译准星，拖动到正文后轻点");
+        GradientDrawable surface = new GradientDrawable();
+        surface.setShape(GradientDrawable.OVAL);
+        surface.setColor(0xb5005246);
+        surface.setStroke(dp(1), 0xffecf6ef);
+        target.setBackground(surface);
+        target.setOnClickListener(v -> {
+            if (recognizing) return;
+            int[] origin = new int[2];
+            v.getLocationOnScreen(origin);
+            pick(origin[0] + v.getWidth() / 2, origin[1] + v.getHeight() / 2);
+        });
+        int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        target.setOnTouchListener(new View.OnTouchListener() {
+            float downX, downY;
+            int startX, startY;
+            boolean dragged;
+
+            @Override public boolean onTouch(View view, MotionEvent event) {
+                if (recognizing) return true;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        downX = event.getRawX();
+                        downY = event.getRawY();
+                        startX = position.x;
+                        startY = position.y;
+                        dragged = false;
+                        resetTimeout();
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        int dx = Math.round(event.getRawX() - downX);
+                        int dy = Math.round(event.getRawY() - downY);
+                        if (!dragged && Math.hypot(dx, dy) <= slop) break;
+                        dragged = true;
+                        position.x = Math.max(0, Math.min(startX + dx, screen.widthPixels - size));
+                        position.y = Math.max(0, Math.min(startY + dy, screen.heightPixels - size));
+                        windows.updateViewLayout(view, position);
+                        resetTimeout();
+                        break;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        dragged = true;
+                        break;
+                    case MotionEvent.ACTION_UP:
+                        if (!dragged && Math.hypot(event.getRawX() - downX, event.getRawY() - downY) <= slop)
+                            view.performClick();
+                        break;
+                    default:
+                        break;
+                }
+                return true;
+            }
+        });
+        windows.addView(target, position);
+        crosshair = target;
     }
 
     private void addAction(LinearLayout bar, String label, View.OnClickListener listener) {
@@ -188,6 +239,9 @@ public final class PassagePicker extends AccessibilityService {
         if (overlay == null) return;
         if (overlay.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(overlay);
         overlay = null;
+        if (crosshair != null && crosshair.isAttachedToWindow())
+            getSystemService(WindowManager.class).removeViewImmediate(crosshair);
+        crosshair = null;
         hint = null;
         BubbleService.showBall(true);
     }
@@ -204,7 +258,7 @@ public final class PassagePicker extends AccessibilityService {
                 } else {
                     android.util.Log.d(TAG, "tap " + x + "," + y + " pkg=" + root.getPackageName());
                     traceNode(root, x, y, 0, new int[]{128});
-                    retryHint("已记录本次点击的结构。再点正文可翻译。");
+                    retryHint("已记录结构，再点准星翻译。");
                 }
                 return;
             }
@@ -251,7 +305,10 @@ public final class PassagePicker extends AccessibilityService {
         recognizing = true;
         retryHint("正在本机识别文字…");
         boolean byWindow = Build.VERSION.SDK_INT >= 34;
-        if (!byWindow) session.setAlpha(0f);
+        if (!byWindow) {
+            session.setAlpha(0f);
+            crosshair.setAlpha(0f);
+        }
         Runnable capture = () -> {
             if (overlay != session) return;
             AccessibilityNodeInfo current = targetRoot(x, y);
@@ -281,6 +338,7 @@ public final class PassagePicker extends AccessibilityService {
                         if (section != screen) section.recycle();
                         screen.recycle();
                         session.setAlpha(1f);
+                        crosshair.setAlpha(1f);
                         PassageOcr.read(pixels, x - crop.left, y - crop.top, source, dp(16),
                                 (text, error) -> finishOcr(session, text, error));
                     } catch (RuntimeException e) { onFailure(-1); }
@@ -298,9 +356,10 @@ public final class PassagePicker extends AccessibilityService {
         if (overlay != session) return;
         recognizing = false;
         session.setAlpha(1f);
+        crosshair.setAlpha(1f);
         if (error != null) retryHint(error);
         else if (text == null || text.isEmpty() || CHROME.matcher(text).matches())
-            retryHint("这里没识别到正文。请点段落中的另一行。");
+            retryHint("这里没识别到正文。请把准星移到另一行。");
         else if (text.length() > 6000) retryHint("这段超过 6000 字符，请点较短段落。");
         else showResult(text);
     }
@@ -327,6 +386,10 @@ public final class PassagePicker extends AccessibilityService {
 
     private void retryHint(String message) {
         hint.setText(message);
+        resetTimeout();
+    }
+
+    private void resetTimeout() {
         main.removeCallbacks(timeout);
         main.postDelayed(timeout, 30000);
     }
