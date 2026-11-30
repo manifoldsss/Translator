@@ -130,12 +130,29 @@ final class LookupCard {
         panel.engineLabel = engine;
         card.addView(scroll);
         window.setContentView(card);
+        card.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
+            if (focused) hideNavigation();
+        });
         if (Build.VERSION.SDK_INT >= 30
                 && window.getAttributes().type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
             // Some devices lay out accessibility overlays against the full display frame.
             card.getViewTreeObserver().addOnGlobalLayoutListener(this::keepOverlayAboveNavigation);
         }
         align();
+    }
+
+    private void hideNavigation() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                controller.hide(WindowInsets.Type.navigationBars());
+            }
+        } else {
+            View decor = window.getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+        }
     }
 
     private void keepOverlayAboveNavigation() {
