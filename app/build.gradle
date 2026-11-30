@@ -14,12 +14,15 @@ dependencies {
 android {
     namespace 'app.wordlens.reader'
     compileSdk { version = release(37) { it.minorApiLevel = 0 } }
+    buildFeatures {
+        buildConfig = true
+    }
     defaultConfig {
         applicationId 'app.wordlens.reader'
         minSdk 23
         targetSdk 35
-        versionCode 13
-        versionName '0.6.8'
+        versionCode 14
+        versionName '0.7'
     }
 }
 

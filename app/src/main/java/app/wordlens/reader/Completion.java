@@ -96,7 +96,7 @@ final class Completion {
             c.setReadTimeout(60000);
             c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
             c.setRequestProperty("Authorization", "Bearer " + account.token);
-            c.setRequestProperty("User-Agent", "WordLens/0.6.8");
+            c.setRequestProperty("User-Agent", "WordLens/" + BuildConfig.VERSION_NAME);
             c.setDoOutput(true);
             byte[] data = request.toString().getBytes(StandardCharsets.UTF_8);
             c.setFixedLengthStreamingMode(data.length);
