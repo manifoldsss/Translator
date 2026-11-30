@@ -190,8 +190,12 @@ final class LookupContent {
             sentence.setText(linked);
             sentence.setMovementMethod(LinkMovementMethod.getInstance());
         }
-        panel.text(session.offset < 0 ? TranslationLanguages.name(session.languages.target) + "译文"
-                : sel.wordAt(session.offset), session.offset < 0 ? 14 : 23, true);
+        if (session.offset < 0) {
+            panel.text(TranslationLanguages.name(session.languages.target) + "译文", 14, true)
+                    .setTextColor(Panel.TEAL);
+        } else {
+            panel.text(sel.wordAt(session.offset), 23, true);
+        }
         if (sel.singleWord >= 0 && !session.google)
             panel.text("未获取到原句 · 常见释义", 12, false).setTextColor(0xff596d62);
         if (session.study) panel.text("详细学习", 16, true);

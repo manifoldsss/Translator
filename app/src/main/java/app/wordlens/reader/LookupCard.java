@@ -49,13 +49,18 @@ final class LookupCard {
 
         FrameLayout bar = new FrameLayout(host);
         TextView back = new TextView(host);
-        back.setText("← 返回原文");
+        int headerSideWidth = Math.max(0, width / 2 - dp(34));
+        int backWidth = Math.max(0, Math.min(dp(88), headerSideWidth - dp(44)));
+        back.setText(backWidth >= dp(80) ? "← 返回原文" : "←");
+        back.setContentDescription("返回原文");
+        back.setSingleLine(true);
         back.setTextColor(Panel.TEAL);
         back.setTextSize(15);
         back.setGravity(Gravity.CENTER);
         back.setVisibility(View.GONE);
-        FrameLayout.LayoutParams backLocation = new FrameLayout.LayoutParams(dp(88), dp(40), Gravity.START);
-        backLocation.leftMargin = dp(8);
+        FrameLayout.LayoutParams backLocation = new FrameLayout.LayoutParams(
+                backWidth, dp(40), Gravity.END);
+        backLocation.rightMargin = dp(44);
         bar.addView(back, backLocation);
 
         // 顶部横杠只负责上下调高度
@@ -103,10 +108,10 @@ final class LookupCard {
         engine.setTextSize(12);
         engine.setSingleLine(true);
         engine.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        engine.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        engine.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         FrameLayout.LayoutParams engineLocation = new FrameLayout.LayoutParams(
-                Math.max(0, Math.min(dp(104), width / 2 - dp(82))), dp(40), Gravity.END);
-        engineLocation.rightMargin = dp(44);
+                Math.max(0, Math.min(dp(104), headerSideWidth - dp(16))), dp(40), Gravity.START);
+        engineLocation.leftMargin = dp(16);
         bar.addView(engine, engineLocation);
         card.addView(bar, new LinearLayout.LayoutParams(-1, dp(40)));
 
