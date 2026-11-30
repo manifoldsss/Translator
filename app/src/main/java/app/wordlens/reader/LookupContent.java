@@ -30,6 +30,7 @@ final class LookupContent {
         LookupContent view;
         Object pending;
         boolean google;
+        TranslationLanguages languages;
         String error;
         int offset;
         boolean study;
@@ -41,7 +42,7 @@ final class LookupContent {
         }
 
         // 末尾带提示词版本：改 prompt 后旧的缓存结果自动失效
-        String key() { return offset + "/" + (study ? "study" : "brief") + "/v3"; }
+        String key() { return offset + "/" + (study ? "study" : "brief") + "/v4"; }
 
         void cancel() {
             if (pending instanceof Completion) ((Completion) pending).cancel();
@@ -55,6 +56,7 @@ final class LookupContent {
             if (results.containsKey(key)) { view.draw(); return; }
             int start = offset;
             boolean detailed = study;
+            TranslationLanguages languagePair = languages;
             Completion request = google ? null : new Completion();
             Object job = google ? new Object() : request;
             String base = google ? GoogleOffline.CACHE_ID : account.base;
@@ -65,16 +67,19 @@ final class LookupContent {
             new Thread(() -> {
                 String answer = null, problem = null;
                 try {
-                    answer = journal.cached(base, model, selection.text, key);
+                    String source = languagePair.identifySource(selection.text);
+                    String target = languagePair.target;
+                    String cacheKey = key + "/" + source + "/" + target;
+                    answer = journal.cached(base, model, selection.text, cacheKey);
                     if (answer == null) {
                         answer = request == null
-                                ? GoogleOffline.translate(start < 0 ? selection.text : selection.wordAt(start))
-                                : request.run(account, selection, start, detailed);
+                                ? GoogleOffline.translate(start < 0 ? selection.text : selection.wordAt(start), source, target)
+                                : request.run(account, selection, start, detailed, source, target);
                         if (answer == null || answer.trim().isEmpty()) {
                             answer = null;
                             problem = "翻译结果为空，请重试。";
                         } else {
-                            journal.save(base, model, selection.text, key, answer, request);
+                            journal.save(base, model, selection.text, cacheKey, answer, request);
                         }
                     }
                 }
@@ -109,6 +114,7 @@ final class LookupContent {
         }
         session = new Session(text);
         session.google = GoogleOffline.selected(panel.host);
+        session.languages = TranslationLanguages.load(panel.host);
         session.view = this;
         if (!interrupted) fetch();
         else {
@@ -119,11 +125,14 @@ final class LookupContent {
 
     private void fetch() {
         boolean google = GoogleOffline.selected(panel.host);
-        if (session.google != google) {
+        TranslationLanguages languages = TranslationLanguages.load(panel.host);
+        if (session.google != google || !session.languages.source.equals(languages.source)
+                || !session.languages.target.equals(languages.target)) {
             session.results.clear();
             session.study = false;
             session.google = google;
         }
+        session.languages = languages;
         if (google) {
             session.fetch(null);
             return;
@@ -168,7 +177,8 @@ final class LookupContent {
             sentence.setText(linked);
             sentence.setMovementMethod(LinkMovementMethod.getInstance());
         }
-        panel.text(session.offset < 0 ? "中文译文" : sel.wordAt(session.offset), session.offset < 0 ? 14 : 23, true);
+        panel.text(session.offset < 0 ? TranslationLanguages.name(session.languages.target) + "译文"
+                : sel.wordAt(session.offset), session.offset < 0 ? 14 : 23, true);
         if (sel.singleWord >= 0 && !session.google)
             panel.text("未获取到原句 · 常见释义", 12, false).setTextColor(0xff596d62);
         if (session.study) panel.text("详细学习", 16, true);

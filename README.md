@@ -14,7 +14,7 @@ Android 英文阅读工具。在支持文本选择的应用里选中原文，点
 
 ## 数据与费用
 
-设置中可选 LLM 或 Google 离线英译中。使用 LLM 时，点选的原文会发送到用户配置的翻译服务。API Key 使用 Android Keystore 加密后保存在设备上。
+设置中可选 LLM 或 Google 离线，两种引擎共用原文和目标语言设置，默认英语译简体中文。原文可自动识别或手动选择。使用 LLM 时，点选的原文会发送到用户配置的翻译服务。API Key 使用 Android Keystore 加密后保存在设备上。
 
 Google 离线翻译由 [Google Translate](https://translate.google.com/) 的离线模型提供，通过 [ML Kit](https://developers.google.com/ml-kit/language/translation) 接入。首次使用会下载语言包。原文和译文在设备上处理，ML Kit 可能联网下载模型、获取更新并发送运行指标。
 

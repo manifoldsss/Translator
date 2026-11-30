@@ -131,7 +131,8 @@ public final class HistoryActivity extends Activity {
             if (!c.moveToFirst()) { render(); return; }
             AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("查询记录")
                     .setMessage(c.getString(0)+"\n\n"+c.getString(1)).setPositiveButton("关闭", null);
-            if (GoogleOffline.CACHE_ID.equals(c.getString(2))) {
+            String base = c.getString(2);
+            if (GoogleOffline.CACHE_ID.equals(base) || "mlkit:en-zh".equals(base)) {
                 LinearLayout attribution = new LinearLayout(this);
                 attribution.setPadding(panel.dp(24), 0, panel.dp(24), 0);
                 GoogleOffline.showAttribution(attribution);

@@ -1,6 +1,7 @@
 package app.wordlens.reader;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.text.InputType;
@@ -13,6 +14,8 @@ import android.content.*;
 import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
+import com.google.mlkit.nl.translate.TranslateLanguage;
+import java.util.ArrayList;
 
 public final class SettingsActivity extends Activity {
     private Panel panel;
@@ -46,7 +49,7 @@ public final class SettingsActivity extends Activity {
         llm.setText("LLM");
         RadioButton google = new RadioButton(this);
         google.setId(105);
-        google.setText("Google 离线 · 英译中");
+        google.setText("Google 离线");
         engines.addView(llm);
         engines.addView(google);
         panel.body.addView(engines);
@@ -56,6 +59,9 @@ public final class SettingsActivity extends Activity {
             if (getCallingActivity() != null) setResult(RESULT_OK);
         });
         panel.text("Google 离线首次翻译需联网下载语言包，建议使用 Wi-Fi。下载后可离线使用，无需 API Key。", 15, false);
+        TranslationLanguages languages = TranslationLanguages.load(this);
+        languagePicker(p, "原文语言", TranslationLanguages.SOURCE, languages.source, true);
+        languagePicker(p, "目标语言", TranslationLanguages.TARGET, languages.target, false);
 
         panel.text("LLM 配置", 20, true);
         panel.text("填写兼容 Chat Completions 的服务。使用 LLM 时，选中的文字会发送给此服务。", 16, false);
@@ -78,6 +84,26 @@ public final class SettingsActivity extends Activity {
         panel.text("存储：API Key 用系统 Keystore 加密后只存在本机；查询历史只保留最近 100 条，可随时清除。", 15, false);
         panel.text("部分自动译文由 Google 提供。Google 对译文不作明示或默示保证，包括准确性、可靠性、适销性、特定用途适用性及不侵权。", 14, false);
         panel.text("句中词无需注册。源码：github.com/manifoldsss/Translator", 15, false);
+    }
+
+    private void languagePicker(SharedPreferences prefs, String label, String setting, String selected, boolean source) {
+        ArrayList<String> tags = new ArrayList<>(TranslateLanguage.getAllLanguages());
+        tags.sort((a, b) -> TranslationLanguages.name(a).compareTo(TranslationLanguages.name(b)));
+        if (source) tags.add(0, TranslationLanguages.AUTO);
+        String[] names = new String[tags.size()];
+        for (int i = 0; i < names.length; i++) names[i] = TranslationLanguages.name(tags.get(i));
+
+        Button choice = panel.action(label + " · " + TranslationLanguages.name(selected), v -> {
+            int current = tags.indexOf(prefs.getString(setting, selected));
+            new AlertDialog.Builder(this).setTitle(label)
+                    .setSingleChoiceItems(names, current, (dialog, index) -> {
+                        prefs.edit().putString(setting, tags.get(index)).apply();
+                        ((Button) v).setText(label + " · " + names[index]);
+                        if (getCallingActivity() != null) setResult(RESULT_OK);
+                        dialog.dismiss();
+                    }).setNegativeButton("取消", null).show();
+        });
+        choice.setAllCaps(false);
     }
 
     @Override protected void onResume() {

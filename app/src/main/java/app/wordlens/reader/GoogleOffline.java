@@ -12,16 +12,20 @@ import java.util.concurrent.TimeUnit;
 
 final class GoogleOffline {
     static final String NAME = "Google 离线";
-    static final String CACHE_ID = "mlkit:en-zh";
+    static final String CACHE_ID = "mlkit";
 
     static boolean selected(Context context) {
         return Account.prefs(context).getBoolean("google_offline", false);
     }
 
-    static String translate(String text) throws Exception {
+    static String translate(String text, String source, String target) throws Exception {
+        String supportedSource = TranslateLanguage.fromLanguageTag(source);
+        if (supportedSource == null)
+            throw new Completion.ServiceError("Google 离线暂不支持此原文语言，请换成 LLM 或手动选择。");
+        if (supportedSource.equals(target)) return text;
         TranslatorOptions options = new TranslatorOptions.Builder()
-                .setSourceLanguage(TranslateLanguage.ENGLISH)
-                .setTargetLanguage(TranslateLanguage.CHINESE)
+                .setSourceLanguage(supportedSource)
+                .setTargetLanguage(target)
                 .build();
         Translator translator = Translation.getClient(options);
         try {
