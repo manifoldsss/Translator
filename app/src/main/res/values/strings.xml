@@ -20,6 +20,8 @@
     <string name="picker_heading">"Tap to translate"</string>
     <string name="picker_help">"Enable WordLens in Android accessibility settings. Tap the floating button, then tap the text to translate with your chosen engine."</string>
     <string name="picker_find">"Find WordLens in Android accessibility settings."</string>
+    <string name="picker_ocr_only">"OCR only (experimental)"</string>
+    <string name="picker_ocr_only_help">"Recognize text near your tap from a screenshot. Capturing the screenshot requires the Tap to translate service and Android 11 or later."</string>
     <string name="engine_heading">"Translation engine"</string>
     <string name="google_offline">"Google offline"</string>
     <string name="packs_help">"Download the required language packs before using Google offline. Wi-Fi is recommended."</string>
@@ -60,7 +62,7 @@
     <string name="delete_failed">"Could not delete the pack. Try again."</string>
     <string name="download_size">"Language packs are typically around 30 MB. Wi-Fi is recommended."</string>
     <string name="installing_pack">"Downloading and installing the language pack"</string>
-    <string name="download_failed">"Download failed. Check your connection and free storage, then try again."</string>
+    <string name="download_failed">"The translation pack could not be downloaded. Check that your connection can reach Google’s download service and that you have enough free storage."</string>
     <string name="ocr_follow">"Follow source language (Latin for auto-detect)"</string>
     <string name="ocr_latin">"Latin script"</string>
     <string name="ocr_chinese">"Chinese"</string>
@@ -68,6 +70,10 @@
     <string name="ocr_korean">"Korean"</string>
     <string name="ocr_updated">"Screen OCR preference updated"</string>
     <string name="ocr_download_failed">"Download failed. Check your connection and Google Play services, then try again."</string>
+    <string name="ocr_requires_play_services">"%1$s · Requires Google Play services"</string>
+    <string name="ocr_play_services_missing">"%1$s OCR requires Google Play services, which is missing on this device. You can select the built-in Latin script recognizer in Settings."</string>
+    <string name="ocr_play_services_unavailable">"%1$s OCR requires Google Play services. Enable or update it in Android settings and try again."</string>
+    <string name="ocr_module_check_failed">"Could not check the %1$s OCR pack. Check Google Play services and try again."</string>
     <string name="picker_enabled">"Tap to translate enabled · Manage"</string>
     <string name="picker_enable">"Enable Tap to translate"</string>
     <string name="overlay_permission">"Allow WordLens to display over other apps in Android settings."</string>
@@ -114,6 +120,7 @@
     <string name="study">"Study"</string>
     <string name="offline_working">"Translating offline…"</string>
     <string name="looking_up">"Looking up…"</string>
+    <string name="study_working">"Generating a detailed explanation…"</string>
     <string name="translation_settings">"Translation settings"</string>
     <string name="brief_meaning">"Brief meaning"</string>
     <string name="save_word">"Save word"</string>
@@ -126,8 +133,9 @@
     <string name="apply_translate">"Apply and translate"</string>
     <string name="edit_length">"Enter 1 to 6,000 characters"</string>
     <string name="ocr_failed">"Text recognition failed. Try again."</string>
-    <string name="tap_text_accessibility">"Tap the text to translate"</string>
-    <string name="tap_text">"Tap text to translate"</string>
+    <string name="tap_text_accessibility">"Tap text to translate. Swipe up or down to exit selection."</string>
+    <string name="tap_text">"Tap text · Swipe up or down to exit"</string>
+    <string name="tap_text_ocr">"OCR only · Tap text or swipe to exit"</string>
     <string name="diagnostic_mode">"Diagnostics: Tap text to record the view structure"</string>
     <string name="clipboard">"Clipboard"</string>
     <string name="picker_failed">"Could not open the picker. Check that Tap to translate is enabled."</string>

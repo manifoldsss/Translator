@@ -34,7 +34,10 @@ public final class PassagePicker extends AccessibilityService {
     private final Runnable timeout = this::dismiss;
 
     private static final String TAG = "WordLensTree";
+    private static final String CHROME_ROLE = "AccessibilityNodeInfo.chromeRole";
     private static final int SWIPE_CANCEL_DP = 28;
+    private static final int OCR_CONTEXT_DP = 360;
+    static final String OCR_ONLY = "picker_ocr_only";
     /** 各家的正文控件命名：tweet_text / post_body / status_content / note_text … */
     private static final java.util.regex.Pattern BODY_ID = java.util.regex.Pattern.compile(
             "(?i).*/(tweet|post|status|note)[_a-z0-9]*(text|body|content)[_a-z0-9]*");
@@ -129,7 +132,8 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText(ui(R.string.tap_text));
+        hint.setText(ui(Account.prefs(this).getBoolean(OCR_ONLY, false)
+                ? R.string.tap_text_ocr : R.string.tap_text));
         // 只有用户主动长按时才记录一次结构诊断（不含正文）
         hint.setOnLongClickListener(v -> {
             diagnosticTap = true;
@@ -193,6 +197,7 @@ public final class PassagePicker extends AccessibilityService {
             boolean diagnose = diagnosticTap;
             diagnosticTap = false;
             AccessibilityNodeInfo root = targetRoot(x, y);
+            boolean ocrOnly = Account.prefs(this).getBoolean(OCR_ONLY, false);
             if (diagnose) {
                 if (root == null) {
                     retryHint(ui(R.string.diagnostic_no_window));
@@ -203,17 +208,36 @@ public final class PassagePicker extends AccessibilityService {
                     if (window != null) {
                         Rect bounds = new Rect();
                         window.getBoundsInScreen(bounds);
-                        Rect crop = ocrCrop(root, bounds, x, y);
+                        Rect crop = ocrCrop(root, bounds, x, y, ocrOnly);
                         android.util.Log.d(TAG, "OCR crop=" + crop + " window=" + bounds);
                     }
                     retryHint(ui(R.string.diagnostic_done));
                 }
                 return;
             }
-            text = root == null ? null : passageAt(root, x, y);
+            if (ocrOnly) {
+                startOcr(root, x, y, null, true);
+                return;
+            }
+            AccessibilityNodeInfo hit = root == null ? null : nodeAt(root, x, y, 0);
+            String item = webListItemText(hit);
+            if (item != null) {
+                showResult(item);
+                return;
+            }
+            text = root == null ? null : passageAt(root, hit, x, y);
+            if (text != null) {
+                String fragment = hit == null ? null : textOf(hit);
+                if (fragment != null && text.equals(fragment.trim())) {
+                    String inline = webInlineText(hit, text);
+                    if (!inline.equals(text) && inline.length() <= 6000) {
+                        showResult(inline);
+                        return;
+                    }
+                }
+            }
             if (text != null && text.length() > PassageOcr.SHORT_LIMIT) {
-                AccessibilityNodeInfo leaf = nodeAt(root, x, y, 0);
-                String local = leaf == null ? null : textOf(leaf);
+                String local = hit == null ? null : textOf(hit);
                 if (local != null && !local.trim().isEmpty() && text.contains(local.trim())
                         && local.trim().length() < text.length() && !isChrome(local)) {
                     text = local.trim();
@@ -224,7 +248,7 @@ public final class PassagePicker extends AccessibilityService {
                 }
             }
             if (text == null || text.length() > PassageOcr.SHORT_LIMIT) {
-                startOcr(root, x, y, text);
+                startOcr(root, x, y, text, false);
                 return;
             }
         }
@@ -235,7 +259,7 @@ public final class PassagePicker extends AccessibilityService {
         showResult(text);
     }
 
-    private void startOcr(AccessibilityNodeInfo root, int x, int y, String source) {
+    private void startOcr(AccessibilityNodeInfo root, int x, int y, String source, boolean ocrOnly) {
         if (Build.VERSION.SDK_INT < 30 || root == null || root.getWindow() == null) {
             pickFailed(ui(R.string.screenshot_unavailable));
             return;
@@ -243,7 +267,7 @@ public final class PassagePicker extends AccessibilityService {
         AccessibilityWindowInfo window = root.getWindow();
         Rect bounds = new Rect();
         window.getBoundsInScreen(bounds);
-        Rect crop = ocrCrop(root, bounds, x, y);
+        Rect crop = ocrCrop(root, bounds, x, y, ocrOnly);
         if (crop == null) {
             pickFailed(ui(R.string.screenshot_unsafe_region));
             return;
@@ -306,17 +330,23 @@ public final class PassagePicker extends AccessibilityService {
         else showResult(passage.paragraphs, passage.index);
     }
 
-    private Rect ocrCrop(AccessibilityNodeInfo root, Rect window, int x, int y) {
+    private Rect ocrCrop(AccessibilityNodeInfo root, Rect window, int x, int y, boolean ocrOnly) {
         Rect crop = new Rect(window);
-        hitBounds(root, x, y, crop, 0);
-        // A span, link or inline control can have much smaller bounds than its text lines.
-        if (crop.height() < dp(112)) {
-            crop.top = Math.min(crop.top, y - dp(56));
-            crop.bottom = Math.max(crop.bottom, y + dp(56));
-        }
-        if (crop.width() < dp(112)) {
-            crop.left = Math.min(crop.left, x - dp(56));
-            crop.right = Math.max(crop.right, x + dp(56));
+        if (ocrOnly) {
+            // Keep wrapped text on both sides of an inline link in the image.
+            crop.top = Math.max(window.top, y - dp(OCR_CONTEXT_DP));
+            crop.bottom = Math.min(window.bottom, y + dp(OCR_CONTEXT_DP));
+        } else {
+            hitBounds(root, x, y, crop, 0);
+            // A span, link or inline control can have much smaller bounds than its text lines.
+            if (crop.height() < dp(112)) {
+                crop.top = Math.min(crop.top, y - dp(56));
+                crop.bottom = Math.max(crop.bottom, y + dp(56));
+            }
+            if (crop.width() < dp(112)) {
+                crop.left = Math.min(crop.left, x - dp(56));
+                crop.right = Math.max(crop.right, x + dp(56));
+            }
         }
         if (!crop.intersect(window) || !crop.contains(x, y)
                 || !excludeProtected(root, crop, x, y, 0)) return null;
@@ -396,14 +426,91 @@ public final class PassagePicker extends AccessibilityService {
         return null;
     }
 
-    private String passageAt(AccessibilityNodeInfo root, int x, int y) {
+    private String passageAt(AccessibilityNodeInfo root, AccessibilityNodeInfo hit, int x, int y) {
         String body = bodyAt(root, x, y);
         if (body != null) return body;
-        AccessibilityNodeInfo node = nodeAt(root, x, y, 0);
-        String text = node == null ? null : textOf(node);
+        String text = hit == null ? null : textOf(hit);
         if (text == null) return null;
         String trimmed = text.trim();
-        return trimmed.isEmpty() || CHROME.matcher(trimmed).matches() ? null : trimmed;
+        if (trimmed.isEmpty() || isChrome(trimmed)) return null;
+        return trimmed;
+    }
+
+    private static String webListItemText(AccessibilityNodeInfo hit) {
+        // Chromium supplies a semantic boundary for <li>, even with nested inline formatting.
+        AccessibilityNodeInfo node = hit;
+        for (int depth = 0; node != null && depth < 24; depth++, node = node.getParent()) {
+            if (isProtected(node) || node.isScrollable()) return null;
+            String role = String.valueOf(node.getExtras().getCharSequence(CHROME_ROLE));
+            if ("list".equals(role)) return null;
+            if ("listItem".equals(role)) {
+                StringBuilder content = new StringBuilder();
+                if (!appendWebListText(node, content, true, new int[]{128})) return null;
+                String text = content.toString();
+                return text.isEmpty() || isChrome(text) ? null : text;
+            }
+        }
+        return null;
+    }
+
+    private static boolean appendWebListText(AccessibilityNodeInfo node, StringBuilder content,
+                                             boolean itemRoot, int[] remaining) {
+        if (--remaining[0] < 0) return false;
+        if (!node.isVisibleToUser() || isProtected(node)) return true;
+        String role = String.valueOf(node.getExtras().getCharSequence(CHROME_ROLE));
+        if ("listMarker".equals(role) || "button".equals(role) || "checkBox".equals(role)
+                || (!itemRoot && ("list".equals(role) || "listItem".equals(role)))) return true;
+
+        int children = node.getChildCount();
+        for (int i = 0; i < children; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null && !appendWebListText(child, content, false, remaining)) return false;
+        }
+        if (children != 0) return true;
+        String part = textOf(node);
+        if (part == null) return true;
+        part = part.trim();
+        if (content.length() > 0 && ",.!?;:%)]}，。！？；：、）】".indexOf(part.charAt(0)) < 0) {
+            content.append(' ');
+        }
+        content.append(part);
+        return content.length() <= 6000;
+    }
+
+    private String webInlineText(AccessibilityNodeInfo hit, String text) {
+        AccessibilityNodeInfo parent = hit.getParent();
+        if (parent == null || isProtected(parent) || parent.isScrollable()) return text;
+        boolean web = false;
+        AccessibilityNodeInfo ancestor = parent;
+        for (int depth = 0; ancestor != null && depth < 20; depth++, ancestor = ancestor.getParent()) {
+            if (isProtected(ancestor)) return text;
+            if ("android.webkit.WebView".equals(String.valueOf(ancestor.getClassName()))) {
+                web = true;
+                break;
+            }
+        }
+        if (!web || parent.getChildCount() > 20) return text;
+        Rect hitBounds = new Rect();
+        hit.getBoundsInScreen(hitBounds);
+        StringBuilder combined = new StringBuilder();
+        Rect bounds = new Rect();
+        int lastRight = Integer.MIN_VALUE;
+        boolean includedHit = false;
+        for (int i = 0; i < parent.getChildCount(); i++) {
+            AccessibilityNodeInfo child = parent.getChild(i);
+            if (child == null || !child.isVisibleToUser() || isProtected(child)) continue;
+            child.getBoundsInScreen(bounds);
+            if (bounds.isEmpty() || Math.abs(bounds.top - hitBounds.top) > dp(6)) continue;
+            String part = child.equals(hit) ? text : textOf(child);
+            if (part == null || part.trim().isEmpty() || isChrome(part)) continue;
+            // Only join sideways neighbors on the opening line, never other list items.
+            if (bounds.left < lastRight || (combined.length() > 0 && bounds.left - lastRight > dp(24))) return text;
+            if (combined.length() > 0) combined.append(' ');
+            combined.append(part.trim());
+            lastRight = bounds.right;
+            includedHit |= child.equals(hit);
+        }
+        return includedHit && combined.length() > text.length() ? combined.toString() : text;
     }
 
     /**
@@ -489,6 +596,7 @@ public final class PassagePicker extends AccessibilityService {
         remaining[0]--;
         android.util.Log.d(TAG, "depth=" + depth + " class=" + node.getClassName()
                 + " id=" + node.getViewIdResourceName() + " bounds=" + bounds
+                + " role=" + node.getExtras().getCharSequence(CHROME_ROLE)
                 + " visible=" + node.isVisibleToUser() + " scroll=" + node.isScrollable()
                 + " children=" + node.getChildCount());
         for (int i = 0; i < node.getChildCount() && remaining[0] > 0; i++) {

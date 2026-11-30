@@ -13,6 +13,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
+import android.widget.Switch;
 import android.content.*;
 import android.net.Uri;
 import android.os.Build;
@@ -57,6 +58,16 @@ public final class SettingsActivity extends Activity {
             catch (ActivityNotFoundException e) { status.setText(getString(R.string.picker_find)); }
         });
         SharedPreferences p = Account.prefs(this);
+        Switch ocrOnly = new Switch(this);
+        ocrOnly.setText(R.string.picker_ocr_only);
+        ocrOnly.setMinHeight(panel.dp(48));
+        ocrOnly.setEnabled(Build.VERSION.SDK_INT >= 30);
+        ocrOnly.setChecked(p.getBoolean(PassagePicker.OCR_ONLY, false));
+        ocrOnly.setOnCheckedChangeListener((view, checked) ->
+                p.edit().putBoolean(PassagePicker.OCR_ONLY, checked).apply());
+        panel.body.addView(ocrOnly, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        panel.text(getString(R.string.picker_ocr_only_help), 15, false);
         panel.text(getString(R.string.engine_heading), 25, true);
         RadioGroup engines = new RadioGroup(this);
         RadioButton llm = new RadioButton(this);
@@ -234,17 +245,30 @@ public final class SettingsActivity extends Activity {
     }
 
     private void chooseOcr() {
-        String[] labels = {getString(R.string.ocr_follow), getString(R.string.ocr_latin), getString(R.string.ocr_chinese), getString(R.string.ocr_japanese), getString(R.string.ocr_korean)};
+        OcrScripts[] scripts = OcrScripts.values();
+        String[] labels = new String[scripts.length + 1];
+        labels[0] = getString(R.string.ocr_follow);
+        for (int i = 0; i < scripts.length; i++) {
+            String language = getString(scripts[i].label);
+            labels[i + 1] = scripts[i] == OcrScripts.LATIN ? language
+                    : getString(R.string.ocr_requires_play_services, language);
+        }
         new AlertDialog.Builder(this).setTitle(getString(R.string.ocr_packs))
                 .setItems(labels, (dialog, index) -> {
                     if (index < 2) {
                         Account.prefs(this).edit().putString("ocr_script", index == 0 ? "" : OcrScripts.LATIN.name()).apply();
                         Toast.makeText(this, getString(R.string.ocr_updated), Toast.LENGTH_SHORT).show();
-                    } else downloadOcr(OcrScripts.values()[index - 1]);
+                    } else downloadOcr(scripts[index - 1]);
                 }).setNegativeButton(getString(R.string.close), null).show();
     }
 
     private void downloadOcr(OcrScripts script) {
+        String prerequisite = script.prerequisiteError(this);
+        if (prerequisite != null) {
+            new AlertDialog.Builder(this).setTitle(R.string.ocr_packs).setMessage(prerequisite)
+                    .setPositiveButton(R.string.close, null).show();
+            return;
+        }
         TextRecognizer recognizer = script.recognizer();
         var client = ModuleInstall.getClient(getApplicationContext());
         TextView message = new TextView(this);

@@ -7,7 +7,9 @@ import android.text.TextPaint;
 import android.text.method.LinkMovementMethod;
 import android.text.style.ClickableSpan;
 import android.view.View;
+import android.view.Gravity;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.EditText;
 import java.util.ArrayList;
@@ -235,8 +237,26 @@ final class LookupContent {
             panel.text(panel.host.getString(R.string.word_without_context), 12, false).setTextColor(0xff596d62);
         if (session.study) panel.text(panel.host.getString(R.string.study), 16, true);
         String output = session.results.get(session.resultKey());
-        String loading = session.google ? panel.host.getString(R.string.offline_working) : panel.host.getString(R.string.looking_up);
-        panel.text(output != null ? output : session.error != null ? session.error : loading, 16, false);
+        if (output == null && session.error == null && session.pending != null) {
+            int message = session.google ? R.string.offline_working
+                    : session.study ? R.string.study_working : R.string.looking_up;
+            LinearLayout waiting = new LinearLayout(panel.host);
+            waiting.setGravity(Gravity.CENTER_VERTICAL);
+            waiting.setPadding(0, panel.dp(6), 0, panel.dp(5));
+            ProgressBar progress = new ProgressBar(panel.host, null, android.R.attr.progressBarStyleSmall);
+            progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            waiting.addView(progress, new LinearLayout.LayoutParams(panel.dp(18), panel.dp(18)));
+            TextView status = new TextView(panel.host);
+            status.setText(message);
+            status.setTextSize(16);
+            status.setTextColor(Panel.INK);
+            status.setPaddingRelative(panel.dp(8), 0, 0, 0);
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            waiting.addView(status);
+            panel.body.addView(waiting);
+        } else if (output != null || session.error != null) {
+            panel.text(output != null ? output : session.error, 16, false);
+        }
         if (session.google && output != null) GoogleOffline.showAttribution(panel.body);
         LinearLayout actions = new LinearLayout(panel.host);
         panel.body.addView(actions);

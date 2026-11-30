@@ -1,6 +1,8 @@
 package app.wordlens.reader;
 
 import android.content.Context;
+import com.google.android.gms.common.ConnectionResult;
+import com.google.android.gms.common.GoogleApiAvailabilityLight;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
@@ -23,6 +25,15 @@ enum OcrScripts {
             case "ko": return KOREAN;
             default: return LATIN;
         }
+    }
+
+    String prerequisiteError(Context context) {
+        if (this == LATIN) return null;
+        int status = GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context);
+        if (status == ConnectionResult.SUCCESS) return null;
+        int message = status == ConnectionResult.SERVICE_MISSING
+                ? R.string.ocr_play_services_missing : R.string.ocr_play_services_unavailable;
+        return context.getString(message, context.getString(label));
     }
 
     TextRecognizer recognizer() {

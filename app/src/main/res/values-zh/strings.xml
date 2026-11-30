@@ -20,6 +20,8 @@
     <string name="picker_heading">"点选正文"</string>
     <string name="picker_help">"在系统无障碍设置中开启「句中词 · 点选正文」。之后点悬浮球，再点正文，所点文字会发给你的翻译服务。"</string>
     <string name="picker_find">"请在系统无障碍设置中找到「句中词 · 点选正文」。"</string>
+    <string name="picker_ocr_only">"仅 OCR（试验）"</string>
+    <string name="picker_ocr_only_help">"用截图识别点选位置附近的文字。截图仍需点选服务，支持 Android 11 及以上。"</string>
     <string name="engine_heading">"翻译引擎"</string>
     <string name="google_offline">"Google 离线"</string>
     <string name="packs_help">"使用 Google 离线前，请先下载所需的翻译包。建议使用 Wi-Fi。"</string>
@@ -60,7 +62,7 @@
     <string name="delete_failed">"删除失败，请重试。"</string>
     <string name="download_size">"建议使用 Wi-Fi，语言包通常约 30 MB。"</string>
     <string name="installing_pack">"正在下载并安装语言包"</string>
-    <string name="download_failed">"下载失败，请检查网络和可用存储空间后重试。"</string>
+    <string name="download_failed">"翻译包未下载成功。请确认网络能连接 Google 的下载服务，并检查可用存储空间。"</string>
     <string name="ocr_follow">"跟随原文语言（自动识别时用拉丁文字）"</string>
     <string name="ocr_latin">"拉丁文字"</string>
     <string name="ocr_chinese">"中文"</string>
@@ -68,6 +70,10 @@
     <string name="ocr_korean">"韩文"</string>
     <string name="ocr_updated">"已更新截图识字设置"</string>
     <string name="ocr_download_failed">"下载未完成。请检查网络和 Google Play 服务后重试。"</string>
+    <string name="ocr_requires_play_services">"%1$s · 需 Google Play 服务"</string>
+    <string name="ocr_play_services_missing">"%1$s截图识字需要 Google Play 服务，本机未安装。可在设置中切换到内置的拉丁文字识别。"</string>
+    <string name="ocr_play_services_unavailable">"%1$s截图识字需要可用的 Google Play 服务，请在系统设置中启用或更新后重试。"</string>
+    <string name="ocr_module_check_failed">"无法检查%1$s识字包。请确认 Google Play 服务正常后重试。"</string>
     <string name="picker_enabled">"点选服务已开启 · 管理"</string>
     <string name="picker_enable">"去开启点选服务"</string>
     <string name="overlay_permission">"请在系统设置中允许「句中词」显示在其他应用上层。"</string>
@@ -114,6 +120,7 @@
     <string name="study">"详细学习"</string>
     <string name="offline_working">"正在离线翻译…"</string>
     <string name="looking_up">"正在查询…"</string>
+    <string name="study_working">"正在生成详解…"</string>
     <string name="translation_settings">"翻译设置"</string>
     <string name="brief_meaning">"简明释义"</string>
     <string name="save_word">"收藏生词"</string>
@@ -126,8 +133,9 @@
     <string name="apply_translate">"应用并翻译"</string>
     <string name="edit_length">"请输入 1 至 6000 个字符"</string>
     <string name="ocr_failed">"本机文字识别失败，请重试。"</string>
-    <string name="tap_text_accessibility">"点一下要翻译的正文"</string>
-    <string name="tap_text">"点一下正文翻译"</string>
+    <string name="tap_text_accessibility">"点一下要翻译的正文，上下滑动可退出点选"</string>
+    <string name="tap_text">"点正文翻译 · 上下滑退出"</string>
+    <string name="tap_text_ocr">"仅 OCR · 点正文，上下滑退出"</string>
     <string name="diagnostic_mode">"诊断模式：点正文记录控件结构"</string>
     <string name="clipboard">"剪贴板"</string>
     <string name="picker_failed">"点选窗口未能打开。请检查点选服务是否已开启。"</string>
