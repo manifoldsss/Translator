@@ -115,6 +115,7 @@ final class LookupCard {
                 super.onMeasure(w, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST));
             }
         };
+        scroll.setScrollbarFadingEnabled(false);
         panel = new Panel(host, scroll, true);
         panel.readingBack = back;
         card.addView(scroll);

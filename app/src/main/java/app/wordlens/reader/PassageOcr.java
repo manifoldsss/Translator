@@ -86,12 +86,14 @@ final class PassageOcr {
             }
         }
         if (lines.isEmpty()) return null;
+        int linePitch = typicalLinePitch(lines);
         String original = originalParagraph(source, lines.get(target).getText());
         List<String> paragraphs = new ArrayList<>();
         int selected = -1;
         for (int start = 0; start < lines.size();) {
             int end = start + 1;
-            while (end < lines.size() && sameParagraph(lines.get(end - 1), lines.get(end), columnRight)) end++;
+            while (end < lines.size()
+                    && sameParagraph(lines.get(end - 1), lines.get(end), columnRight, linePitch)) end++;
             boolean tapped = target >= start && target < end;
             String text = tapped && original != null ? original : format(lines.subList(start, end));
             if (!text.isEmpty() && !PassagePicker.isChrome(text) && text.length() <= 6000) {
@@ -106,9 +108,8 @@ final class PassageOcr {
     private static String format(List<Text.Line> lines) {
         OcrParagraphs result = new OcrParagraphs();
         for (Text.Line line : lines) {
-            Rect b = line.getBoundingBox();
             String words = line.getText().trim();
-            if (!words.isEmpty()) result.append(words, b == null ? 0 : b.top, b == null ? 0 : b.bottom, false);
+            if (!words.isEmpty()) result.append(words);
         }
         return result.toString();
     }
@@ -125,10 +126,26 @@ final class PassageOcr {
         return match;
     }
 
-    private static boolean sameParagraph(Text.Line previous, Text.Line current, int columnRight) {
+    private static int typicalLinePitch(List<Text.Line> lines) {
+        List<Integer> pitches = new ArrayList<>();
+        for (int i = 1; i < lines.size(); i++) {
+            Rect a = lines.get(i - 1).getBoundingBox(), b = lines.get(i).getBoundingBox();
+            int pitch = b.centerY() - a.centerY();
+            int height = Math.max(a.height(), b.height());
+            if (Math.abs(a.left - b.left) <= height && pitch >= height && pitch <= 2.4 * height)
+                pitches.add(pitch);
+        }
+        pitches.sort(Integer::compare);
+        return pitches.size() >= 3 ? pitches.get(pitches.size() / 2) : 0;
+    }
+
+    private static boolean sameParagraph(Text.Line previous, Text.Line current, int columnRight, int linePitch) {
         Rect a = previous.getBoundingBox(), b = current.getBoundingBox();
         int height = Math.max(a.height(), b.height());
-        if (b.top < a.centerY() || b.top - a.bottom > 0.8 * height) return false;
+        if (b.top < a.centerY()) return false;
+        // OCR box heights vary with glyphs. Use the page's line pitch for evenly spaced wraps.
+        boolean regularSpacing = linePitch > 0 && b.centerY() - a.centerY() <= linePitch * 1.22;
+        if (!regularSpacing && b.top - a.bottom > 0.8 * height) return false;
         if (current.getText().trim().matches("^(?:[•●▪]|(?:[-*]|[0-9]{1,3}[.)])\\s).*")) return false;
         if (b.left - a.left > height) return false;
         boolean shortLastLine = columnRight - a.right > Math.max(2 * height, (columnRight - a.left) / 4);
