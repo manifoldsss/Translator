@@ -12,6 +12,7 @@ import java.util.List;
 
 final class PassageOcr {
     static final int SHORT_LIMIT = 500;
+    private static final int MAX_VISIBLE_PARAGRAPH_LINES = 8;
     interface Result {
         void accept(String text, String error);
     }
@@ -25,13 +26,8 @@ final class PassageOcr {
                     else {
                         Text page = task.getResult();
                         Text.TextBlock hit = blockAt(page, x, y, tolerance);
-                        String text = "";
-                        if (hit != null) {
-                            List<Text.TextBlock> nearby = passageBlocks(page, hit, tolerance);
-                            text = format(nearby);
-                            if (source != null || text.length() > SHORT_LIMIT)
-                                text = paragraphAt(nearby, hit, y, source);
-                        }
+                        // Visible character count cannot tell whether the start of a post is offscreen.
+                        String text = hit == null ? "" : paragraphAt(passageBlocks(page, hit, tolerance), hit, y, source);
                         result.accept(text.trim(), null);
                     }
                 } finally {
@@ -68,6 +64,11 @@ final class PassageOcr {
         int start = target, end = target;
         while (start > 0 && sameParagraph(lines.get(start - 1), lines.get(start), columnRight)) start--;
         while (end + 1 < lines.size() && sameParagraph(lines.get(end), lines.get(end + 1), columnRight)) end++;
+        if (end - start + 1 > MAX_VISIBLE_PARAGRAPH_LINES) {
+            start = Math.min(Math.max(start, target - MAX_VISIBLE_PARAGRAPH_LINES / 2),
+                    end - MAX_VISIBLE_PARAGRAPH_LINES + 1);
+            end = start + MAX_VISIBLE_PARAGRAPH_LINES - 1;
+        }
         OcrParagraphs result = new OcrParagraphs();
         for (Text.Line line : lines.subList(start, end + 1)) {
             Rect b = line.getBoundingBox();
@@ -119,21 +120,6 @@ final class PassageOcr {
                 && gap >= -tolerance && gap <= 2 * Math.max(h1, h2)
                 && Math.min(h1, h2) * 3 >= 2 * Math.max(h1, h2)
                 && !PassagePicker.isChrome(a.getText()) && !PassagePicker.isChrome(b.getText());
-    }
-
-    private static String format(List<Text.TextBlock> blocks) {
-        OcrParagraphs paragraphs = new OcrParagraphs();
-        for (Text.TextBlock block : blocks) {
-            boolean first = true;
-            for (Text.Line line : block.getLines()) {
-                String words = line.getText().trim();
-                if (words.isEmpty()) continue;
-                Rect b = line.getBoundingBox();
-                paragraphs.append(words, b == null ? 0 : b.top, b == null ? 0 : b.bottom, first);
-                first = false;
-            }
-        }
-        return paragraphs.toString();
     }
 
     private static Text.TextBlock blockAt(Text page, int x, int y, int tolerance) {
