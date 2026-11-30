@@ -57,7 +57,20 @@ public final class PassagePicker extends AccessibilityService {
         return true;
     }
 
-    @Override protected void onServiceConnected() { connected = this; }
+    @Override protected void onServiceConnected() {
+        connected = this;
+        deleteStaleDump();
+    }
+
+    /** 旧版会在取词失败时自动落盘正文，升级后把残留文件清掉。 */
+    private void deleteStaleDump() {
+        try {
+            java.io.File dir = getExternalFilesDir(null);
+            if (dir == null) return;
+            java.io.File file = new java.io.File(dir, "tree.txt");
+            if (file.exists()) file.delete();
+        } catch (RuntimeException ignored) { }
+    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         // 拖动收起遮罩后，等滚动停下来再自动回到取词模式
         if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED && awaitingArm) {
@@ -127,6 +140,12 @@ public final class PassagePicker extends AccessibilityService {
         bar.setElevation(dp(6));
         hint = new TextView(this);
         hint.setText("点文字取词 · 拖动可滚动");
+        // 只有用户主动长按时才记录一次结构诊断（不含正文）
+        hint.setOnLongClickListener(v -> {
+            dumpTree(-1, -1);
+            Toast.makeText(this, "已记录结构诊断（不含文字）", Toast.LENGTH_SHORT).show();
+            return true;
+        });
         hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         hint.setTextSize(15);
         hint.setTextColor(Panel.INK);
@@ -217,8 +236,6 @@ public final class PassagePicker extends AccessibilityService {
             return;
         }
         if (text == null) {
-            dumpTree(x, y);
-            Toast.makeText(this, "未读到正文，已记录节点树", Toast.LENGTH_SHORT).show();
             retryHint("这一页没把文字交给无障碍。请长按选中后复制，再点悬浮球。");
             return;
         }
@@ -313,6 +330,9 @@ public final class PassagePicker extends AccessibilityService {
 
     private void collectBodies(AccessibilityNodeInfo node, java.util.List<AccessibilityNodeInfo> out, int depth) {
         if (node == null || depth > 40 || out.size() > 200) return;
+        // 受保护子树整棵跳过，不再向下钻
+        if (node.isPassword() || node.isEditable()
+                || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive())) return;
         String id = node.getViewIdResourceName();
         if (id != null && BODY_ID.matcher(id).matches() && node.isVisibleToUser()) out.add(node);
         for (int i = 0; i < node.getChildCount(); i++) {
@@ -355,6 +375,10 @@ public final class PassagePicker extends AccessibilityService {
         String text = textOf(node);
         if (text == null) return null;
         String trimmed = text.trim();
+        // 互动按钮、点赞数、链接标签不向上合并，否则会把整排按钮或相邻评论并进来
+        if (CHROME.matcher(trimmed).matches()) return text;
+        String role = String.valueOf(node.getClassName());
+        if (role.endsWith("Button") || node.isClickable()) return text;
         if (trimmed.length() >= 40 && trimmed.contains(" ")) return text;
         AccessibilityNodeInfo current = node.getParent();
         for (int level = 0; level < 4 && current != null; level++) {
@@ -420,7 +444,8 @@ public final class PassagePicker extends AccessibilityService {
                 .append(' ').append(b)
                 .append(node.isVisibleToUser() ? "" : " hidden")
                 .append(node.isScrollable() ? " scroll" : "")
-                .append(text == null ? "" : " text=" + (text.length() > 80 ? text.substring(0, 80) + "…" : text))
+                .append(node.isClickable() ? " clickable" : "")
+                .append(text == null ? " noText" : " hasText")
                 .append('\n');
         for (int i = 0; i < node.getChildCount(); i++) describe(node.getChild(i), out, depth + 1);
     }
