@@ -14,8 +14,8 @@ import java.util.Date;
 
 public final class HistoryActivity extends Activity {
     /** 开箱可用的参考单价：人民币 / 百万 token。 */
-    private static final double DEFAULT_INPUT = 2.0;
-    private static final double DEFAULT_OUTPUT = 8.0;
+    private static final BigDecimal DEFAULT_INPUT = BigDecimal.valueOf(2);
+    private static final BigDecimal DEFAULT_OUTPUT = BigDecimal.valueOf(8);
 
     private Panel panel;
     private SharedPreferences prices;
@@ -41,13 +41,13 @@ public final class HistoryActivity extends Activity {
             while(c.moveToNext()) {
                 String base=c.getString(0), model=c.getString(1);
                 String key=base+"\n"+model;
-                double[] rate=rateFor(key);
+                BigDecimal[] rate=rateFor(key);
                 long in=c.getLong(2), out=c.getLong(3);
                 panel.text(model,18,true);
                 panel.text(base+"\n输入 "+in+" · 输出 "+out+" tokens",15,false);
                 if(c.getLong(4)>0) panel.text(c.getLong(4)+" 次响应缺少完整用量",14,false);
-                BigDecimal cost=BigDecimal.valueOf(in).multiply(BigDecimal.valueOf(rate[0]))
-                        .add(BigDecimal.valueOf(out).multiply(BigDecimal.valueOf(rate[1])))
+                BigDecimal cost=BigDecimal.valueOf(in).multiply(rate[0])
+                        .add(BigDecimal.valueOf(out).multiply(rate[1]))
                         .movePointLeft(6);
                 panel.text("该模型累计估算 ≈ ¥"+cost.setScale(4,RoundingMode.HALF_UP).toPlainString()
                         +"  （单价 ¥"+trim(rate[0])+" / ¥"+trim(rate[1])+"）",16,true);
@@ -72,17 +72,28 @@ public final class HistoryActivity extends Activity {
         }
     }
 
-    private double[] rateFor(String key) {
-        return new double[]{
-                prices.getFloat(key+"/in",(float)DEFAULT_INPUT),
-                prices.getFloat(key+"/out",(float)DEFAULT_OUTPUT)};
+    private BigDecimal[] rateFor(String key) {
+        java.util.Map<String, ?> stored = prices.getAll();
+        return new BigDecimal[]{
+                storedRate(stored.get(key+"/in"), DEFAULT_INPUT),
+                storedRate(stored.get(key+"/out"), DEFAULT_OUTPUT)};
     }
 
-    private static String trim(double value) {
-        return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString();
+    static BigDecimal storedRate(Object stored, BigDecimal fallback) {
+        if (!(stored instanceof String || stored instanceof Float)) return fallback;
+        try {
+            BigDecimal rate = new BigDecimal(stored.toString());
+            return rate.signum() >= 0 ? rate : fallback;
+        } catch (NumberFormatException ignored) {
+            return fallback;
+        }
     }
 
-    private void editPrices(String key, double[] current) {
+    private static String trim(BigDecimal value) {
+        return value.stripTrailingZeros().toPlainString();
+    }
+
+    private void editPrices(String key, BigDecimal[] current) {
         LinearLayout fields=new LinearLayout(this);
         fields.setOrientation(LinearLayout.VERTICAL);
         fields.setPadding(panel.dp(20),0,panel.dp(20),0);
@@ -102,8 +113,8 @@ public final class HistoryActivity extends Activity {
             String pattern="[0-9]{1,9}(\\.[0-9]{1,9})?";
             if(!a.matches(pattern)){in.setError("请输入非负单价");return;}
             if(!b.matches(pattern)){out.setError("请输入非负单价");return;}
-            prices.edit().putFloat(key+"/in",Float.parseFloat(a))
-                    .putFloat(key+"/out",Float.parseFloat(b)).apply();
+            prices.edit().putString(key+"/in",a)
+                    .putString(key+"/out",b).apply();
             dialog.dismiss();render();
         });
     }

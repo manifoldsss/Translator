@@ -37,6 +37,7 @@ public final class PassagePicker extends AccessibilityService {
     private Dialog resultCard;
     private static final long ARM_DELAY = 700;
     private boolean awaitingArm;
+    private boolean diagnosticTap;
     private final Runnable arm = this::armNow;
     private final Runnable timeout = this::dismiss;
 
@@ -139,11 +140,11 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText("点文字取词 · 拖动可滚动");
+        hint.setText("点文字取词 · 长按此处诊断");
         // 只有用户主动长按时才记录一次结构诊断（不含正文）
         hint.setOnLongClickListener(v -> {
-            dumpTree(-1, -1);
-            Toast.makeText(this, "已记录结构诊断（不含文字）", Toast.LENGTH_SHORT).show();
+            diagnosticTap = true;
+            retryHint("诊断模式：点正文记录控件结构");
             return true;
         });
         hint.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
@@ -192,6 +193,7 @@ public final class PassagePicker extends AccessibilityService {
         main.removeCallbacks(timeout);
         main.removeCallbacks(arm);
         awaitingArm = false;
+        diagnosticTap = false;
         if (overlay == null) return;
         if (overlay.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(overlay);
         overlay = null;
@@ -230,7 +232,22 @@ public final class PassagePicker extends AccessibilityService {
 
     private void pick(int x, int y) {
         String text;
-        try { text = passageAt(x, y); }
+        try {
+            boolean diagnose = diagnosticTap;
+            diagnosticTap = false;
+            AccessibilityNodeInfo root = targetRoot(x, y);
+            if (diagnose) {
+                if (root == null) {
+                    retryHint("点击位置没有可诊断的应用窗口。");
+                } else {
+                    android.util.Log.d(TAG, "tap " + x + "," + y + " pkg=" + root.getPackageName());
+                    traceNode(root, x, y, 0, new int[]{128});
+                    retryHint("已记录本次点击的结构。再点正文可翻译。");
+                }
+                return;
+            }
+            text = root == null ? null : passageAt(root, x, y);
+        }
         catch (SecurityException e) {
             retryHint("系统未提供正文。可改用剪贴板。");
             return;
@@ -281,7 +298,7 @@ public final class PassagePicker extends AccessibilityService {
         content.begin(text, false);
     }
 
-    private String passageAt(int x, int y) {
+    private AccessibilityNodeInfo targetRoot(int x, int y) {
         List<AccessibilityWindowInfo> windows = new java.util.ArrayList<>(getWindows());
         Collections.sort(windows, (a, b) -> Integer.compare(b.getLayer(), a.getLayer()));
         Rect bounds = new Rect();
@@ -292,17 +309,19 @@ public final class PassagePicker extends AccessibilityService {
             if (window.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) return null;
             AccessibilityNodeInfo root = window.getRoot();
             if (root == null || getPackageName().contentEquals(root.getPackageName() == null ? "" : root.getPackageName())) continue;
-            String body = bodyAt(root, x, y);
-            if (body != null) return body;
-            AccessibilityNodeInfo node = nodeAt(root, x, y, 0);
-            if (node == null) return null;
-            String text = readable(node);
-            if (text == null) return null;
-            String trimmed = text.trim();
-            if (trimmed.isEmpty() || CHROME.matcher(trimmed).matches()) return null;
-            return trimmed;
+            return root;
         }
         return null;
+    }
+
+    private String passageAt(AccessibilityNodeInfo root, int x, int y) {
+        String body = bodyAt(root, x, y);
+        if (body != null) return body;
+        AccessibilityNodeInfo node = nodeAt(root, x, y, 0);
+        String text = node == null ? null : textOf(node);
+        if (text == null) return null;
+        String trimmed = text.trim();
+        return trimmed.isEmpty() || CHROME.matcher(trimmed).matches() ? null : trimmed;
     }
 
     /**
@@ -331,8 +350,7 @@ public final class PassagePicker extends AccessibilityService {
     private void collectBodies(AccessibilityNodeInfo node, java.util.List<AccessibilityNodeInfo> out, int depth) {
         if (node == null || depth > 40 || out.size() > 200) return;
         // 受保护子树整棵跳过，不再向下钻
-        if (node.isPassword() || node.isEditable()
-                || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive())) return;
+        if (isProtected(node)) return;
         String id = node.getViewIdResourceName();
         if (id != null && BODY_ID.matcher(id).matches() && node.isVisibleToUser()) out.add(node);
         for (int i = 0; i < node.getChildCount(); i++) {
@@ -341,14 +359,13 @@ public final class PassagePicker extends AccessibilityService {
         }
     }
 
-    /** 取点击点上最深的一个带文字节点；祖先的合并语义留给 readable() 处理。 */
+    /** 取点击点上最深的一个带文字节点。 */
     private AccessibilityNodeInfo nodeAt(AccessibilityNodeInfo node, int x, int y, int depth) {
         if (node == null || depth > 64) return null;
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
         if (!bounds.isEmpty() && !bounds.contains(x, y)) return null;
-        if (node.isPassword() || node.isEditable()
-                || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive())) return null;
+        if (isProtected(node)) return null;
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
             if (child == null) continue;
@@ -367,34 +384,8 @@ public final class PassagePicker extends AccessibilityService {
         return null;
     }
 
-    /**
-     * 点到的可能是话题、@、行内链接或按钮标签，只有一个词。向上找一层更完整的段落。
-     * 只在"太短或缺空格"时上溯，避免把整屏内容当成正文。
-     */
-    private String readable(AccessibilityNodeInfo node) {
-        String text = textOf(node);
-        if (text == null) return null;
-        String trimmed = text.trim();
-        // 互动按钮、点赞数、链接标签不向上合并，否则会把整排按钮或相邻评论并进来
-        if (CHROME.matcher(trimmed).matches()) return text;
-        String role = String.valueOf(node.getClassName());
-        if (role.endsWith("Button") || node.isClickable()) return text;
-        if (trimmed.length() >= 40 && trimmed.contains(" ")) return text;
-        AccessibilityNodeInfo current = node.getParent();
-        for (int level = 0; level < 4 && current != null; level++) {
-            StringBuilder merged = new StringBuilder();
-            appendBody(current, merged, 0);
-            String candidate = merged.length() > 0 ? merged.toString().trim() : null;
-            if (candidate != null && candidate.length() > trimmed.length() * 2 && candidate.length() <= 2000)
-                return candidate;
-            current = current.getParent();
-        }
-        return text;
-    }
-
     private void appendBody(AccessibilityNodeInfo node, StringBuilder body, int depth) {
-        if (depth > 32 || body.length() > 6000 || node.isEditable() || node.isPassword()
-                || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive())) return;
+        if (depth > 32 || body.length() > 6000 || isProtected(node)) return;
         CharSequence words = node.getText();
         if (words == null || words.length() == 0) words = node.getContentDescription();
         if (node.isVisibleToUser() && words != null && words.length() > 0) {
@@ -408,45 +399,23 @@ public final class PassagePicker extends AccessibilityService {
         }
     }
 
-    /** 取不到正文时把当前窗口树写进 logcat 和 files/tree.txt，便于离线分析。 */
-    private void dumpTree(int x, int y) {
-        try {
-            StringBuilder out = new StringBuilder("tap " + x + "," + y + "\n");
-            List<AccessibilityWindowInfo> windows = getWindows();
-            if (windows == null) return;
-            for (AccessibilityWindowInfo window : windows) {
-                Rect b = new Rect();
-                window.getBoundsInScreen(b);
-                AccessibilityNodeInfo root = window.getRoot();
-                out.append("WINDOW type=").append(window.getType())
-                        .append(" pkg=").append(root == null ? "?" : root.getPackageName())
-                        .append(' ').append(b).append('\n');
-                if (root != null) describe(root, out, 0);
-            }
-            android.util.Log.d(TAG, out.toString());
-            java.io.File dir = getExternalFilesDir(null);
-            if (dir != null) {
-                java.io.File file = new java.io.File(dir, "tree.txt");
-                try (java.io.FileOutputStream stream = new java.io.FileOutputStream(file)) {
-                    stream.write(out.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-                }
-            }
-        } catch (Exception ignored) { }
+    private void traceNode(AccessibilityNodeInfo node, int x, int y, int depth, int[] remaining) {
+        if (node == null || depth > 64 || remaining[0] <= 0 || isProtected(node)) return;
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        if (!bounds.isEmpty() && !bounds.contains(x, y)) return;
+        remaining[0]--;
+        android.util.Log.d(TAG, "depth=" + depth + " class=" + node.getClassName()
+                + " id=" + node.getViewIdResourceName() + " bounds=" + bounds
+                + " visible=" + node.isVisibleToUser() + " scroll=" + node.isScrollable()
+                + " children=" + node.getChildCount());
+        for (int i = 0; i < node.getChildCount() && remaining[0] > 0; i++) {
+            traceNode(node.getChild(i), x, y, depth + 1, remaining);
+        }
     }
 
-    private void describe(AccessibilityNodeInfo node, StringBuilder out, int depth) {
-        if (node == null || depth > 24 || out.length() > 200000) return;
-        Rect b = new Rect();
-        node.getBoundsInScreen(b);
-        for (int i = 0; i < depth && i < 12; i++) out.append("  ");
-        String text = textOf(node);
-        out.append(node.getClassName()).append(" id=").append(node.getViewIdResourceName())
-                .append(' ').append(b)
-                .append(node.isVisibleToUser() ? "" : " hidden")
-                .append(node.isScrollable() ? " scroll" : "")
-                .append(node.isClickable() ? " clickable" : "")
-                .append(text == null ? " noText" : " hasText")
-                .append('\n');
-        for (int i = 0; i < node.getChildCount(); i++) describe(node.getChild(i), out, depth + 1);
+    private static boolean isProtected(AccessibilityNodeInfo node) {
+        return node.isPassword() || node.isEditable()
+                || (Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive());
     }
 }
