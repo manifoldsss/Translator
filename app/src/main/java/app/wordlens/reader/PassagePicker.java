@@ -38,6 +38,7 @@ public final class PassagePicker extends AccessibilityService {
     private static final long ARM_DELAY = 700;
     private boolean awaitingArm;
     private boolean diagnosticTap;
+    private boolean recognizing;
     private final Runnable arm = this::armNow;
     private final Runnable timeout = this::dismiss;
 
@@ -99,6 +100,13 @@ public final class PassagePicker extends AccessibilityService {
         layer.setContentDescription("点一下要翻译的正文");
         layer.setBackgroundColor(0x09005246);
         layer.setFocusableInTouchMode(true);
+        View frame = new View(this);
+        GradientDrawable outline = new GradientDrawable();
+        outline.setColor(0x22009588);
+        outline.setStroke(dp(2), Panel.TEAL);
+        frame.setBackground(outline);
+        frame.setVisibility(View.GONE);
+        layer.addView(frame, new FrameLayout.LayoutParams(1, 1));
         layer.setOnKeyListener((v, key, event) -> {
             if (key != KeyEvent.KEYCODE_BACK && key != KeyEvent.KEYCODE_ESCAPE) return false;
             if (event.getAction() == KeyEvent.ACTION_UP) dismiss();
@@ -107,17 +115,50 @@ public final class PassagePicker extends AccessibilityService {
         layer.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY;
             boolean moved;
+            boolean selecting;
+            final Runnable hold = () -> {
+                if (overlay != layer || moved || recognizing) return;
+                selecting = true;
+                layer.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                retryHint("拖到文字另一角，松手识别");
+            };
             @Override public boolean onTouch(View v, MotionEvent event) {
+                if (recognizing) return true;
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         downX = event.getRawX(); downY = event.getRawY(); moved = false;
+                        selecting = false;
+                        layer.postDelayed(hold, android.view.ViewConfiguration.getLongPressTimeout());
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         if (!moved && Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > dp(8))
                             moved = true;
+                        if (moved) layer.removeCallbacks(hold);
+                        if (selecting) {
+                            int[] origin = new int[2];
+                            layer.getLocationOnScreen(origin);
+                            frame.setX(Math.min(downX, event.getRawX()) - origin[0]);
+                            frame.setY(Math.min(downY, event.getRawY()) - origin[1]);
+                            frame.setLayoutParams(new FrameLayout.LayoutParams(
+                                    Math.max(1, (int)Math.abs(event.getRawX() - downX)),
+                                    Math.max(1, (int)Math.abs(event.getRawY() - downY))));
+                            frame.setVisibility(View.VISIBLE);
+                        }
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (moved) {
+                        layer.removeCallbacks(hold);
+                        frame.setVisibility(View.GONE);
+                        if (selecting) {
+                            Rect box = new Rect((int)downX, (int)downY,
+                                    (int)event.getRawX(), (int)event.getRawY());
+                            box.sort();
+                            if (box.width() < dp(8) || box.height() < dp(8)) {
+                                retryHint("长按后拖出一个文字框");
+                            } else {
+                                int x = box.centerX(), y = box.centerY();
+                                startOcr(targetRoot(x, y), x, y, box);
+                            }
+                        } else if (moved) {
                             float x1 = downX, y1 = downY, x2 = event.getRawX(), y2 = event.getRawY();
                             dismiss(false);              // 立刻收起，之后完全跟手
                             replayScroll(x1, y1, x2, y2); // 把这一下补上
@@ -125,6 +166,10 @@ public final class PassagePicker extends AccessibilityService {
                         } else {
                             pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
                         }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        layer.removeCallbacks(hold);
+                        frame.setVisibility(View.GONE);
                         return true;
                     default:
                         return true;
@@ -140,7 +185,7 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText("点文字取词 · 长按此处诊断");
+        hint.setText("点正文翻译 · 长按拖动框选");
         // 只有用户主动长按时才记录一次结构诊断（不含正文）
         hint.setOnLongClickListener(v -> {
             diagnosticTap = true;
@@ -194,6 +239,7 @@ public final class PassagePicker extends AccessibilityService {
         main.removeCallbacks(arm);
         awaitingArm = false;
         diagnosticTap = false;
+        recognizing = false;
         if (overlay == null) return;
         if (overlay.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(overlay);
         overlay = null;
@@ -247,13 +293,13 @@ public final class PassagePicker extends AccessibilityService {
                 return;
             }
             text = root == null ? null : passageAt(root, x, y);
+            if (text == null) {
+                startOcr(root, x, y, null);
+                return;
+            }
         }
         catch (SecurityException e) {
             retryHint("系统未提供正文。可改用剪贴板。");
-            return;
-        }
-        if (text == null) {
-            retryHint("这一页没把文字交给无障碍。请长按选中后复制，再点悬浮球。");
             return;
         }
         if (text.length() > 6000) {
@@ -261,6 +307,103 @@ public final class PassagePicker extends AccessibilityService {
             return;
         }
         showResult(text);
+    }
+
+    private void startOcr(AccessibilityNodeInfo root, int x, int y, Rect box) {
+        if (Build.VERSION.SDK_INT < 30 || root == null || root.getWindow() == null) {
+            retryHint("当前窗口无法截图取词，可使用剪贴板。");
+            return;
+        }
+        AccessibilityWindowInfo window = root.getWindow();
+        Rect bounds = new Rect();
+        window.getBoundsInScreen(bounds);
+        Rect crop = new Rect(bounds);
+        if (box != null) {
+            if (!bounds.contains(box)) { retryHint("请在同一个应用内框选"); return; }
+            crop.set(box);
+        } else {
+            hitBounds(root, x, y, crop, 0);
+        }
+        if (crop.isEmpty() || !crop.intersect(bounds) || overlapsProtected(root, crop, 0)) {
+            retryHint("此区域无法截图，请框选正文或使用剪贴板。");
+            return;
+        }
+        FrameLayout session = overlay;
+        recognizing = true;
+        retryHint("正在本机识别文字…");
+        boolean byWindow = Build.VERSION.SDK_INT >= 34;
+        if (!byWindow) session.setAlpha(0f);
+        Runnable capture = () -> {
+            if (overlay != session) return;
+            AccessibilityNodeInfo current = targetRoot(x, y);
+            if (current == null || current.getWindowId() != root.getWindowId()) {
+                finishOcr(session, null, "页面已变化，请重新点选");
+                return;
+            }
+            TakeScreenshotCallback callback = new TakeScreenshotCallback() {
+                @Override public void onFailure(int error) {
+                    finishOcr(session, null, "截图失败（" + error + "），可重试或使用剪贴板。");
+                }
+                @Override public void onSuccess(ScreenshotResult shot) {
+                    try (android.hardware.HardwareBuffer buffer = shot.getHardwareBuffer()) {
+                        if (overlay != session) return;
+                        android.graphics.Bitmap screen = android.graphics.Bitmap.wrapHardwareBuffer(buffer, shot.getColorSpace());
+                        if (screen == null) { onFailure(-1); return; }
+                        Rect src = new Rect(crop);
+                        if (byWindow) src.offset(-bounds.left, -bounds.top);
+                        if (!new Rect(0, 0, screen.getWidth(), screen.getHeight()).contains(src)) {
+                            screen.recycle();
+                            finishOcr(session, null, "窗口大小已变化，请重试");
+                            return;
+                        }
+                        android.graphics.Bitmap section = android.graphics.Bitmap.createBitmap(screen,
+                                src.left, src.top, src.width(), src.height());
+                        android.graphics.Bitmap pixels = section.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
+                        if (section != screen) section.recycle();
+                        screen.recycle();
+                        session.setAlpha(1f);
+                        PassageOcr.read(pixels, x - crop.left, y - crop.top, box != null, dp(8),
+                                (text, error) -> finishOcr(session, text, error));
+                    } catch (RuntimeException e) { onFailure(-1); }
+                }
+            };
+            try {
+                if (byWindow) takeScreenshotOfWindow(root.getWindowId(), getMainExecutor(), callback);
+                else takeScreenshot(android.view.Display.DEFAULT_DISPLAY, getMainExecutor(), callback);
+            } catch (RuntimeException e) { callback.onFailure(-1); }
+        };
+        session.postDelayed(capture, byWindow ? 0 : 100);
+    }
+
+    private void finishOcr(FrameLayout session, String text, String error) {
+        if (overlay != session) return;
+        recognizing = false;
+        session.setAlpha(1f);
+        if (error != null) retryHint(error);
+        else if (text == null || text.isEmpty() || CHROME.matcher(text).matches())
+            retryHint("这里没识别到正文。长按后拖动可框选。");
+        else if (text.length() > 6000) retryHint("这段超过 6000 字符，请框选较短片段。");
+        else showResult(text);
+    }
+
+    private void hitBounds(AccessibilityNodeInfo node, int x, int y, Rect best, int depth) {
+        if (node == null || depth > 64 || isProtected(node)) return;
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        if (!bounds.isEmpty() && !bounds.contains(x, y)) return;
+        if (!bounds.isEmpty() && node.isVisibleToUser() && best.contains(bounds)) best.set(bounds);
+        for (int i = 0; i < node.getChildCount(); i++) hitBounds(node.getChild(i), x, y, best, depth + 1);
+    }
+
+    private boolean overlapsProtected(AccessibilityNodeInfo node, Rect crop, int depth) {
+        if (node == null) return false;
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        if (!bounds.isEmpty() && !Rect.intersects(crop, bounds)) return false;
+        if (isProtected(node) || depth > 64) return true;
+        for (int i = 0; i < node.getChildCount(); i++)
+            if (overlapsProtected(node.getChild(i), crop, depth + 1)) return true;
+        return false;
     }
 
     private void retryHint(String message) {
