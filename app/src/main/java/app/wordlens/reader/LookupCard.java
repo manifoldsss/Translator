@@ -13,6 +13,7 @@ import android.widget.*;
 
 /** 固定在屏幕底部、只能上下调高度的小卡片。 */
 final class LookupCard {
+    private static final int BOTTOM_GAP_DP = 3;
     final Panel panel;
     private final Context host;
     private final Window window;
@@ -31,7 +32,7 @@ final class LookupCard {
         this.host = host;
         this.window = window;
         edge = dp(8);
-        bottomGap = edge;
+        bottomGap = dp(BOTTOM_GAP_DP);
         Rect safe = availableBounds();
         safeHeight = safe.height();
         placement = host.getSharedPreferences("lookup_position", Context.MODE_PRIVATE);
@@ -137,6 +138,10 @@ final class LookupCard {
                 && window.getAttributes().type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
             // Some devices lay out accessibility overlays against the full display frame.
             card.getViewTreeObserver().addOnGlobalLayoutListener(this::keepOverlayAboveNavigation);
+            card.setOnApplyWindowInsetsListener((view, insets) -> {
+                view.post(this::keepOverlayAboveNavigation);
+                return insets;
+            });
         }
         align();
     }
@@ -156,11 +161,15 @@ final class LookupCard {
     }
 
     private void keepOverlayAboveNavigation() {
-        if (!card.isShown() || card.getHeight() == 0) return;
+        if (!card.isAttachedToWindow() || !card.isShown() || card.getHeight() == 0) return;
         int[] location = new int[2];
         card.getLocationOnScreen(location);
         int fittedBottom = location[1] + card.getHeight() + bottomGap;
-        int gap = edge + Math.max(0, fittedBottom - availableBounds().bottom);
+        WindowMetrics metrics = window.getWindowManager().getCurrentWindowMetrics();
+        int visibleBottomInset = metrics.getWindowInsets()
+                .getInsets(WindowInsets.Type.navigationBars() | WindowInsets.Type.displayCutout()).bottom;
+        int usableBottom = metrics.getBounds().bottom - visibleBottomInset;
+        int gap = dp(BOTTOM_GAP_DP) + Math.max(0, fittedBottom - usableBottom);
         if (gap == bottomGap) return;
         bottomGap = gap;
         align();
@@ -199,10 +208,10 @@ final class LookupCard {
         boolean fitChanged = false;
         if (Build.VERSION.SDK_INT >= 30) {
             int types = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-            fitChanged = params.getFitInsetsTypes() != types || !params.isFitInsetsIgnoringVisibility();
+            fitChanged = params.getFitInsetsTypes() != types || params.isFitInsetsIgnoringVisibility();
             if (fitChanged) {
                 params.setFitInsetsTypes(types);
-                params.setFitInsetsIgnoringVisibility(true);
+                params.setFitInsetsIgnoringVisibility(false);
             }
         }
         int targetHeight = preferredHeight > 0 ? preferredHeight : WindowManager.LayoutParams.WRAP_CONTENT;
