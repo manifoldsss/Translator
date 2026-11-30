@@ -21,6 +21,7 @@ final class GoogleOffline {
     static final String NAME = "Google 离线";
     static final String CACHE_ID = "mlkit";
     private static final Map<String, Task<Void>> downloads = new HashMap<>();
+    private static final Map<String, Task<Void>> deletions = new HashMap<>();
 
     static boolean selected(Context context) {
         return Account.prefs(context).getBoolean("google_offline", false);
@@ -31,6 +32,7 @@ final class GoogleOffline {
     }
 
     static Task<Void> download(String language) {
+        if (deleting(language)) return Tasks.forException(new IllegalStateException("Pack is being deleted"));
         Task<Void> pending = downloads.get(language);
         if (pending != null && !pending.isComplete()) return pending;
         Task<Void> task = RemoteModelManager.getInstance().download(
@@ -44,6 +46,25 @@ final class GoogleOffline {
 
     static boolean downloading(String language) {
         Task<Void> task = downloads.get(language);
+        return task != null && !task.isComplete();
+    }
+
+    static Task<Void> delete(String language) {
+        Task<Void> pending = deletions.get(language);
+        if (pending != null && !pending.isComplete()) return pending;
+        if (TranslateLanguage.ENGLISH.equals(language) || downloading(language))
+            return Tasks.forException(new IllegalStateException("Pack cannot be deleted now"));
+        Task<Void> task = RemoteModelManager.getInstance()
+                .deleteDownloadedModel(new TranslateRemoteModel.Builder(language).build());
+        deletions.put(language, task);
+        task.addOnCompleteListener(done -> {
+            if (deletions.get(language) == done) deletions.remove(language);
+        });
+        return task;
+    }
+
+    static boolean deleting(String language) {
+        Task<Void> task = deletions.get(language);
         return task != null && !task.isComplete();
     }
 

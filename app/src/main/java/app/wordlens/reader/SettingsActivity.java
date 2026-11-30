@@ -116,16 +116,49 @@ public final class SettingsActivity extends Activity {
             String[] rows = new String[tags.size()];
             for (int i = 0; i < rows.length; i++) {
                 String language = tags.get(i);
-                String state = installed.contains(language) ? "已就绪"
+                String state = TranslateLanguage.ENGLISH.equals(language) ? "内置"
+                        : GoogleOffline.deleting(language) ? "正在删除"
+                        : installed.contains(language) ? "已就绪"
                         : GoogleOffline.downloading(language) ? "正在下载" : "未下载";
                 rows[i] = TranslationLanguages.name(language) + " · " + state;
             }
             new AlertDialog.Builder(this).setTitle("Google 离线翻译包")
                     .setItems(rows, (dialog, index) -> {
                         String language = tags.get(index);
-                        if (!installed.contains(language)) showTranslationDownload(language);
+                        if (TranslateLanguage.ENGLISH.equals(language)) {
+                            Toast.makeText(this, "英语翻译模型随应用提供。", Toast.LENGTH_SHORT).show();
+                            showTranslationPacks();
+                        } else if (GoogleOffline.deleting(language)) {
+                            Toast.makeText(this, "正在删除，请稍后刷新列表。", Toast.LENGTH_SHORT).show();
+                            showTranslationPacks();
+                        } else if (installed.contains(language) && !GoogleOffline.downloading(language)) {
+                            confirmTranslationPackDeletion(language);
+                        } else {
+                            showTranslationDownload(language);
+                        }
                     }).setNegativeButton("关闭", null).show();
         });
+    }
+
+    private void confirmTranslationPackDeletion(String language) {
+        String name = TranslationLanguages.name(language);
+        new AlertDialog.Builder(this)
+                .setTitle("删除" + name + "离线翻译包？")
+                .setMessage("再次使用该语言进行离线翻译时，可以重新下载。")
+                .setNegativeButton("取消", (dialog, which) -> showTranslationPacks())
+                .setPositiveButton("删除", (dialog, which) -> {
+                    AlertDialog deleting = new AlertDialog.Builder(this)
+                            .setMessage("正在删除" + name + "离线翻译包…")
+                            .setCancelable(false).show();
+                    GoogleOffline.delete(language).addOnCompleteListener(task -> {
+                        if (isFinishing() || isDestroyed()) return;
+                        deleting.dismiss();
+                        String message = task.isSuccessful() ? "已删除" + name + "离线翻译包"
+                                : "删除失败，请重试。";
+                        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+                        showTranslationPacks();
+                    });
+                }).show();
     }
 
     private void showTranslationDownload(String language) {
