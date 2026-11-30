@@ -18,6 +18,7 @@ final class LookupCard {
     private final Window window;
     private final LinearLayout card;
     private final int safeHeight, edge, width;
+    private int bottomGap;
     private int preferredHeight;
     private final SharedPreferences placement;
 
@@ -30,6 +31,7 @@ final class LookupCard {
         this.host = host;
         this.window = window;
         edge = dp(8);
+        bottomGap = edge;
         Rect safe = availableBounds();
         safeHeight = safe.height();
         placement = host.getSharedPreferences("lookup_position", Context.MODE_PRIVATE);
@@ -128,6 +130,22 @@ final class LookupCard {
         panel.engineLabel = engine;
         card.addView(scroll);
         window.setContentView(card);
+        if (Build.VERSION.SDK_INT >= 30
+                && window.getAttributes().type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
+            // Some devices lay out accessibility overlays against the full display frame.
+            card.getViewTreeObserver().addOnGlobalLayoutListener(this::keepOverlayAboveNavigation);
+        }
+        align();
+    }
+
+    private void keepOverlayAboveNavigation() {
+        if (!card.isShown() || card.getHeight() == 0) return;
+        int[] location = new int[2];
+        card.getLocationOnScreen(location);
+        int fittedBottom = location[1] + card.getHeight() + bottomGap;
+        int gap = edge + Math.max(0, fittedBottom - availableBounds().bottom);
+        if (gap == bottomGap) return;
+        bottomGap = gap;
         align();
     }
 
@@ -173,12 +191,12 @@ final class LookupCard {
         int targetHeight = preferredHeight > 0 ? preferredHeight : WindowManager.LayoutParams.WRAP_CONTENT;
         int gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         if (!fitChanged && params.width == width && params.height == targetHeight
-                && params.gravity == gravity && params.x == 0 && params.y == edge) return;
+                && params.gravity == gravity && params.x == 0 && params.y == bottomGap) return;
         params.gravity = gravity;
         params.width = width;
         params.height = targetHeight;
         params.x = 0;
-        params.y = edge;
+        params.y = bottomGap;
         window.setAttributes(params);
     }
 
