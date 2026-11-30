@@ -7,6 +7,8 @@ import android.text.InputType;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Button;
+import android.widget.RadioButton;
+import android.widget.RadioGroup;
 import android.content.*;
 import android.net.Uri;
 import android.os.Build;
@@ -36,9 +38,27 @@ public final class SettingsActivity extends Activity {
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
             catch (ActivityNotFoundException e) { status.setText("请在系统无障碍设置中找到「句中词 · 点选正文」。"); }
         });
-        panel.text("翻译服务", 25, true);
-        panel.text("填写兼容 Chat Completions 的服务。点「翻译」后，选中的文字会发送给此服务。", 16, false);
         SharedPreferences p = Account.prefs(this);
+        panel.text("翻译引擎", 25, true);
+        RadioGroup engines = new RadioGroup(this);
+        RadioButton llm = new RadioButton(this);
+        llm.setId(104);
+        llm.setText("LLM");
+        RadioButton google = new RadioButton(this);
+        google.setId(105);
+        google.setText("Google 离线 · 英译中");
+        engines.addView(llm);
+        engines.addView(google);
+        panel.body.addView(engines);
+        engines.check(GoogleOffline.selected(this) ? google.getId() : llm.getId());
+        engines.setOnCheckedChangeListener((group, id) -> {
+            p.edit().putBoolean("google_offline", id == google.getId()).apply();
+            if (getCallingActivity() != null) setResult(RESULT_OK);
+        });
+        panel.text("Google 离线首次翻译需联网下载语言包，建议使用 Wi-Fi。下载后可离线使用，无需 API Key。", 15, false);
+
+        panel.text("LLM 配置", 20, true);
+        panel.text("填写兼容 Chat Completions 的服务。使用 LLM 时，选中的文字会发送给此服务。", 16, false);
         base = field("API 根地址", 101, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         base.setText(p.getString("base", Account.DEFAULT_BASE));
         model = field("模型名称", 102, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -53,10 +73,11 @@ public final class SettingsActivity extends Activity {
         panel.text("使用方法", 18, true);
         panel.text("也可以把正文分享到「句中词」，或选中英文后点「翻译」。在原文中点词可查看语境义与详细学习。", 16, false);
         panel.text("隐私与权限", 20, true);
-        panel.text("联网：只在你点「翻译」或点选正文时，把那一小段文字发给你自己配置的服务，一次一条请求；不在后台联网、不预取、不上传日志。", 15, false);
+        panel.text("使用 LLM 时，查询原文会发送给你配置的服务。Google 离线在手机上翻译原文，ML Kit 可能联网下载语言包、获取更新并发送运行指标。", 15, false);
         panel.text("无障碍：只在你点悬浮球、再点正文之后，读取你点中的那一段；不监听键盘输入，不读密码框，不录屏，不读通知。", 15, false);
         panel.text("存储：API Key 用系统 Keystore 加密后只存在本机；查询历史只保留最近 100 条，可随时清除。", 15, false);
-        panel.text("没有广告、没有统计、没有账号，也不收集任何使用数据。源码：github.com/manifoldsss/Translator", 15, false);
+        panel.text("部分自动译文由 Google 提供。Google 对译文不作明示或默示保证，包括准确性、可靠性、适销性、特定用途适用性及不侵权。", 14, false);
+        panel.text("句中词无需注册。源码：github.com/manifoldsss/Translator", 15, false);
     }
 
     @Override protected void onResume() {

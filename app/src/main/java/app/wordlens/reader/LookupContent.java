@@ -28,7 +28,8 @@ final class LookupContent {
         final HashMap<String, String> results = new HashMap<>();
         final Handler main = new Handler(Looper.getMainLooper());
         LookupContent view;
-        Completion pending;
+        Object pending;
+        boolean google;
         String error;
         int offset;
         boolean study;
@@ -43,7 +44,7 @@ final class LookupContent {
         String key() { return offset + "/" + (study ? "study" : "brief") + "/v3"; }
 
         void cancel() {
-            if (pending != null) pending.cancel();
+            if (pending instanceof Completion) ((Completion) pending).cancel();
             pending = null;
         }
 
@@ -54,25 +55,38 @@ final class LookupContent {
             if (results.containsKey(key)) { view.draw(); return; }
             int start = offset;
             boolean detailed = study;
-            Completion request = new Completion();
+            Completion request = google ? null : new Completion();
+            Object job = google ? new Object() : request;
+            String base = google ? GoogleOffline.CACHE_ID : account.base;
+            String model = google ? GoogleOffline.NAME : account.model;
             Journal journal = Journal.get(view.panel.host);
-            pending = request;
+            pending = job;
             view.draw();
             new Thread(() -> {
                 String answer = null, problem = null;
                 try {
-                    answer = journal.cached(account, selection.text, key);
+                    answer = journal.cached(base, model, selection.text, key);
                     if (answer == null) {
-                        answer = request.run(account, selection, start, detailed);
-                        journal.save(account, selection.text, key, answer, request.inputTokens, request.outputTokens);
+                        answer = request == null
+                                ? GoogleOffline.translate(start < 0 ? selection.text : selection.wordAt(start))
+                                : request.run(account, selection, start, detailed);
+                        if (answer == null || answer.trim().isEmpty()) {
+                            answer = null;
+                            problem = "翻译结果为空，请重试。";
+                        } else {
+                            journal.save(base, model, selection.text, key, answer, request);
+                        }
                     }
                 }
                 catch (Completion.ServiceError e) { problem = e.getMessage(); }
                 catch (org.json.JSONException e) { problem = "响应格式不兼容，请检查 Chat Completions 服务地址。"; }
-                catch (Exception e) { problem = "未能完成请求，请检查网络或稍后重试。"; }
+                catch (Exception e) {
+                    problem = request == null ? "Google 离线翻译未完成。首次使用请联网下载语言包，再点重试。"
+                            : "未能完成请求，请检查网络或稍后重试。";
+                }
                 final String value = answer, failure = problem;
                 main.post(() -> {
-                    if (pending != request) return;
+                    if (pending != job) return;
                     pending = null;
                     if (value != null) results.put(key, value);
                     error = failure;
@@ -94,6 +108,7 @@ final class LookupContent {
             return;
         }
         session = new Session(text);
+        session.google = GoogleOffline.selected(panel.host);
         session.view = this;
         if (!interrupted) fetch();
         else {
@@ -103,11 +118,22 @@ final class LookupContent {
     }
 
     private void fetch() {
+        boolean google = GoogleOffline.selected(panel.host);
+        if (session.google != google) {
+            session.results.clear();
+            session.study = false;
+            session.google = google;
+        }
+        if (google) {
+            session.fetch(null);
+            return;
+        }
         try {
             Account account = Account.load(panel.host);
             if (account != null) { session.fetch(account); return; }
             session.error = "请先配置翻译服务和自己的 API Key。";
         } catch (Exception e) { session.error = "无法读取服务配置，请重新保存 API Key。"; }
+        session.cancel();
         draw();
     }
 
@@ -124,7 +150,7 @@ final class LookupContent {
         panel.readingBack.setVisibility(session.offset >= 0 && sel.singleWord < 0 ? View.VISIBLE : View.GONE);
         panel.readingBack.setOnClickListener(v -> backToReading());
         if (sel.singleWord < 0 && session.offset < 0) {
-            panel.text("原文 · 点词查义", 13, true).setTextColor(Panel.TEAL);
+            panel.text(session.google ? "原文 · 点词翻译" : "原文 · 点词查义", 13, true).setTextColor(Panel.TEAL);
             TextView sentence = panel.text("", 18, false);
             SpannableString linked = new SpannableString(sel.text);
             Matcher matches = Selection.WORD.matcher(sel.text);
@@ -143,16 +169,19 @@ final class LookupContent {
             sentence.setMovementMethod(LinkMovementMethod.getInstance());
         }
         panel.text(session.offset < 0 ? "中文译文" : sel.wordAt(session.offset), session.offset < 0 ? 14 : 23, true);
-        if (sel.singleWord >= 0) panel.text("未获取到原句 · 常见释义", 12, false).setTextColor(0xff596d62);
+        if (sel.singleWord >= 0 && !session.google)
+            panel.text("未获取到原句 · 常见释义", 12, false).setTextColor(0xff596d62);
         if (session.study) panel.text("详细学习", 16, true);
         String output = session.results.get(session.key());
-        panel.text(output != null ? output : session.error != null ? session.error : "正在查询…", 16, false);
+        String loading = session.google ? "正在准备 Google 离线翻译…" : "正在查询…";
+        panel.text(output != null ? output : session.error != null ? session.error : loading, 16, false);
+        if (session.google && output != null) GoogleOffline.showAttribution(panel.body);
         LinearLayout actions = new LinearLayout(panel.host);
         panel.body.addView(actions);
         if (session.error != null) {
             panel.action(actions,"翻译设置", v -> openSettings.run());
             panel.action(actions,"重试", v -> fetch());
-        } else if (session.offset >= 0 && output != null) {
+        } else if (!session.google && session.offset >= 0 && output != null) {
             panel.action(actions,session.study ? "简明释义" : "详细学习", v -> select(session.offset, !session.study));
         }
         final int position = session.offset < 0 ? session.readingPosition : 0;
