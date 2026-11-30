@@ -9,6 +9,8 @@ import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
 import android.content.*;
@@ -128,23 +130,41 @@ public final class SettingsActivity extends Activity {
 
     private void showTranslationDownload(String language) {
         String name = TranslationLanguages.name(language);
+        LinearLayout content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(panel.dp(24), panel.dp(14), panel.dp(24), panel.dp(8));
+        TextView message = new TextView(this);
+        message.setTextSize(16);
+        message.setText("建议使用 Wi-Fi，语言包通常约 30 MB。");
+        message.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        content.addView(message);
+        ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setIndeterminate(true);
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Panel.TEAL));
+        progress.setContentDescription("正在下载并安装语言包");
+        progress.setVisibility(android.view.View.GONE);
+        LinearLayout.LayoutParams progressLayout = new LinearLayout.LayoutParams(-1, panel.dp(6));
+        progressLayout.topMargin = panel.dp(12);
+        content.addView(progress, progressLayout);
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(name + "离线翻译包")
-                .setMessage("建议使用 Wi-Fi，语言包通常约 30 MB。")
+                .setView(content)
                 .setNegativeButton("关闭", null)
                 .setPositiveButton("下载", null).create();
         dialog.show();
         Button download = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
         Runnable start = () -> {
-            dialog.setMessage("正在下载并安装 " + name + "…\n关闭此窗口后，可以从语言包列表回来查看。");
+            message.setText("正在下载并安装 " + name + "…\n关闭此窗口后，可以从语言包列表回来查看。");
+            progress.setVisibility(android.view.View.VISIBLE);
             download.setEnabled(false);
             GoogleOffline.download(language).addOnCompleteListener(this, task -> {
                 if (!dialog.isShowing()) return;
+                progress.setVisibility(android.view.View.GONE);
                 if (task.isSuccessful()) {
-                    dialog.setMessage(name + "离线翻译包已就绪。");
+                    message.setText(name + "离线翻译包已就绪。");
                     download.setVisibility(android.view.View.GONE);
                 } else {
-                    dialog.setMessage("下载失败，请检查网络和可用存储空间后重试。");
+                    message.setText("下载失败，请检查网络和可用存储空间后重试。");
                     download.setText("重试");
                     download.setEnabled(true);
                 }
