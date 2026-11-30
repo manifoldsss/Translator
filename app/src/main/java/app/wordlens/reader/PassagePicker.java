@@ -1,11 +1,8 @@
 package app.wordlens.reader;
 
 import android.accessibilityservice.AccessibilityService;
-import android.accessibilityservice.GestureDescription;
-import android.graphics.Path;
 import android.app.Dialog;
 import android.content.Intent;
-import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
@@ -32,17 +29,10 @@ public final class PassagePicker extends AccessibilityService {
     private static PassagePicker connected;
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout overlay;
-    private WindowManager.LayoutParams overlayParams;
     private TextView hint;
     private Dialog resultCard;
-    private static final long ARM_DELAY = 700;
-    private boolean awaitingArm;
     private boolean diagnosticTap;
     private boolean recognizing;
-    private String collected = "";
-    private int collectionWindow = -1;
-    private LinearLayout preview;
-    private final Runnable arm = this::armNow;
     private final Runnable timeout = this::dismiss;
 
     private static final String TAG = "WordLensTree";
@@ -54,9 +44,9 @@ public final class PassagePicker extends AccessibilityService {
             "(?iu)(?:[0-9.,万千kmb]+\\s*)?(?:likes?|follow(?:ing|ers)?|reposts?|views?|repl(?:y|ies)|bookmarks?"
                     + "|translate(?: post)?|show more|see more|promoted|喜欢|点赞|关注|转发|浏览|回复|翻译)(?:\\s*[0-9.,万千kmb]+)?");
 
-    static boolean available() { return connected != null; }
-
     static boolean isChrome(String text) { return CHROME.matcher(text.trim()).matches(); }
+
+    static boolean available() { return connected != null; }
 
     static boolean beginPicking() {
         if (connected == null) return false;
@@ -79,11 +69,6 @@ public final class PassagePicker extends AccessibilityService {
         } catch (RuntimeException ignored) { }
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
-        // 拖动收起遮罩后，等滚动停下来再自动回到取词模式
-        if (event.getEventType() == AccessibilityEvent.TYPE_VIEW_SCROLLED && awaitingArm) {
-            main.removeCallbacks(arm);
-            main.postDelayed(arm, ARM_DELAY);
-        }
     }
     @Override public void onInterrupt() { dismiss(); }
     @Override public boolean onUnbind(Intent intent) {
@@ -105,13 +90,6 @@ public final class PassagePicker extends AccessibilityService {
         layer.setContentDescription("点一下要翻译的正文");
         layer.setBackgroundColor(0x09005246);
         layer.setFocusableInTouchMode(true);
-        View frame = new View(this);
-        GradientDrawable outline = new GradientDrawable();
-        outline.setColor(0x22009588);
-        outline.setStroke(dp(2), Panel.TEAL);
-        frame.setBackground(outline);
-        frame.setVisibility(View.GONE);
-        layer.addView(frame, new FrameLayout.LayoutParams(1, 1));
         layer.setOnKeyListener((v, key, event) -> {
             if (key != KeyEvent.KEYCODE_BACK && key != KeyEvent.KEYCODE_ESCAPE) return false;
             if (event.getAction() == KeyEvent.ACTION_UP) dismiss();
@@ -120,61 +98,17 @@ public final class PassagePicker extends AccessibilityService {
         layer.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY;
             boolean moved;
-            boolean selecting;
-            final Runnable hold = () -> {
-                if (overlay != layer || moved || recognizing) return;
-                selecting = true;
-                layer.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                retryHint("拖到文字另一角，松手识别");
-            };
             @Override public boolean onTouch(View v, MotionEvent event) {
-                if (recognizing || preview != null) return true;
+                if (recognizing) return true;
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         downX = event.getRawX(); downY = event.getRawY(); moved = false;
-                        selecting = false;
-                        layer.postDelayed(hold, android.view.ViewConfiguration.getLongPressTimeout());
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        if (!moved && Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > dp(8))
-                            moved = true;
-                        if (moved) layer.removeCallbacks(hold);
-                        if (selecting) {
-                            int[] origin = new int[2];
-                            layer.getLocationOnScreen(origin);
-                            frame.setX(Math.min(downX, event.getRawX()) - origin[0]);
-                            frame.setY(Math.min(downY, event.getRawY()) - origin[1]);
-                            frame.setLayoutParams(new FrameLayout.LayoutParams(
-                                    Math.max(1, (int)Math.abs(event.getRawX() - downX)),
-                                    Math.max(1, (int)Math.abs(event.getRawY() - downY))));
-                            frame.setVisibility(View.VISIBLE);
-                        }
+                        if (Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > dp(8)) moved = true;
                         return true;
                     case MotionEvent.ACTION_UP:
-                        layer.removeCallbacks(hold);
-                        frame.setVisibility(View.GONE);
-                        if (selecting) {
-                            Rect box = new Rect((int)downX, (int)downY,
-                                    (int)event.getRawX(), (int)event.getRawY());
-                            box.sort();
-                            if (box.width() < dp(8) || box.height() < dp(8)) {
-                                retryHint("长按后拖出一个文字框");
-                            } else {
-                                int x = box.centerX(), y = box.centerY();
-                                startOcr(targetRoot(x, y), x, y, box);
-                            }
-                        } else if (moved) {
-                            float x1 = downX, y1 = downY, x2 = event.getRawX(), y2 = event.getRawY();
-                            dismiss(false);              // 立刻收起，之后完全跟手
-                            replayScroll(x1, y1, x2, y2); // 把这一下补上
-                            armLater();                   // 滚停后自动回到取词
-                        } else {
-                            pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
-                        }
-                        return true;
-                    case MotionEvent.ACTION_CANCEL:
-                        layer.removeCallbacks(hold);
-                        frame.setVisibility(View.GONE);
+                        if (!moved) pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
                         return true;
                     default:
                         return true;
@@ -190,7 +124,7 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText(collected.isEmpty() ? "点正文翻译 · 长按拖动框选" : "向上滑，再点下一屏正文");
+        hint.setText("点正文翻译 · 右侧滑动");
         // 只有用户主动长按时才记录一次结构诊断（不含正文）
         hint.setOnLongClickListener(v -> {
             diagnosticTap = true;
@@ -201,10 +135,7 @@ public final class PassagePicker extends AccessibilityService {
         hint.setTextSize(15);
         hint.setTextColor(Panel.INK);
         bar.addView(hint, new LinearLayout.LayoutParams(0, -2, 1));
-        if (!collected.isEmpty()) addAction(bar, "已收集", v -> {
-            if (!recognizing) showPreview();
-        });
-        else addAction(bar, "剪贴板", v -> {
+        addAction(bar, "剪贴板", v -> {
             dismiss();
             startActivity(new Intent(this, ClipboardLookupActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
@@ -214,16 +145,17 @@ public final class PassagePicker extends AccessibilityService {
         location.leftMargin = location.rightMargin = dp(10);
         location.topMargin = dp(8);
         layer.addView(bar, location);
-        WindowManager.LayoutParams layout = new WindowManager.LayoutParams(-1, -1,
-                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
+        WindowManager.LayoutParams layout = new WindowManager.LayoutParams(
+                Math.max(dp(160), getResources().getDisplayMetrics().widthPixels - dp(72)), -1,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
+        layout.gravity = Gravity.LEFT | Gravity.TOP;
         layout.setTitle("句中词 · 点选正文");
-        overlayParams = layout;
         try {
             getSystemService(WindowManager.class).addView(layer, layout);
             overlay = layer;
             BubbleService.showBall(false);
             layer.requestFocus();
-            if (collected.isEmpty()) main.postDelayed(timeout, 30000);
+            main.postDelayed(timeout, 30000);
         } catch (RuntimeException e) {
             Toast.makeText(this, "点选窗口未能打开。请检查点选服务是否已开启。", Toast.LENGTH_SHORT).show();
         }
@@ -240,56 +172,15 @@ public final class PassagePicker extends AccessibilityService {
         bar.addView(b);
     }
 
-    private void dismiss() { dismiss(true); }
-
-    private void dismiss(boolean showBall) {
-        if (showBall) {
-            collected = "";
-            collectionWindow = -1;
-        }
-        preview = null;
+    private void dismiss() {
         main.removeCallbacks(timeout);
-        main.removeCallbacks(arm);
-        awaitingArm = false;
         diagnosticTap = false;
         recognizing = false;
-        if (overlay == null) {
-            if (showBall) BubbleService.showBall(true);
-            return;
-        }
+        if (overlay == null) return;
         if (overlay.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(overlay);
         overlay = null;
         hint = null;
-        overlayParams = null;
-        if (showBall) BubbleService.showBall(true);
-    }
-
-    /**
-     * 拖动时立刻收起遮罩，让下层应用自己滚（跟手、有惯性）；
-     * 这一下手势已经落在遮罩上，所以补发一次同样的滑动，免得"拖了没反应"。
-     */
-    private void replayScroll(float fromX, float fromY, float toX, float toY) {
-        Path path = new Path();
-        path.moveTo(fromX, fromY);
-        path.lineTo(toX, toY);
-        try {
-            dispatchGesture(new GestureDescription.Builder()
-                    .addStroke(new GestureDescription.StrokeDescription(path, 0, 120))
-                    .build(), null, null);
-        } catch (RuntimeException ignored) { }
-    }
-
-    /** 滚动停下（700ms 没有新的滚动事件）后自动回到取词模式。 */
-    private void armLater() {
-        awaitingArm = true;
-        main.removeCallbacks(arm);
-        main.postDelayed(arm, ARM_DELAY);
-    }
-
-    private void armNow() {
-        if (!awaitingArm) return;
-        awaitingArm = false;
-        open();
+        BubbleService.showBall(true);
     }
 
     private void pick(int x, int y) {
@@ -308,15 +199,21 @@ public final class PassagePicker extends AccessibilityService {
                 }
                 return;
             }
-            if (!collected.isEmpty()) {
-                if (root == null || root.getWindowId() != collectionWindow) {
-                    retryHint("请回到原帖，或点「已收集」查看原文。");
-                } else startOcr(root, x, y, null);
-                return;
-            }
             text = root == null ? null : passageAt(root, x, y);
-            if (text == null) {
-                startOcr(root, x, y, null);
+            if (text != null && text.length() > PassageOcr.SHORT_LIMIT) {
+                AccessibilityNodeInfo leaf = nodeAt(root, x, y, 0);
+                String local = leaf == null ? null : textOf(leaf);
+                if (local != null && !local.trim().isEmpty() && text.contains(local.trim())
+                        && local.trim().length() < text.length() && !isChrome(local)) {
+                    text = local.trim();
+                }
+                if (Build.VERSION.SDK_INT < 30 && text.length() <= 6000) {
+                    showResult(text);
+                    return;
+                }
+            }
+            if (text == null || text.length() > PassageOcr.SHORT_LIMIT) {
+                startOcr(root, x, y, text != null);
                 return;
             }
         }
@@ -324,14 +221,10 @@ public final class PassagePicker extends AccessibilityService {
             retryHint("系统未提供正文。可改用剪贴板。");
             return;
         }
-        if (text.length() > 6000) {
-            retryHint("这段超过 6000 字符。请点较短片段。");
-            return;
-        }
         showResult(text);
     }
 
-    private void startOcr(AccessibilityNodeInfo root, int x, int y, Rect box) {
+    private void startOcr(AccessibilityNodeInfo root, int x, int y, boolean longPost) {
         if (Build.VERSION.SDK_INT < 30 || root == null || root.getWindow() == null) {
             retryHint("当前窗口无法截图取词，可使用剪贴板。");
             return;
@@ -340,14 +233,9 @@ public final class PassagePicker extends AccessibilityService {
         Rect bounds = new Rect();
         window.getBoundsInScreen(bounds);
         Rect crop = new Rect(bounds);
-        if (box != null) {
-            if (!bounds.contains(box)) { retryHint("请在同一个应用内框选"); return; }
-            crop.set(box);
-        } else {
-            hitBounds(root, x, y, crop, 0);
-        }
+        hitBounds(root, x, y, crop, 0);
         if (crop.isEmpty() || !crop.intersect(bounds) || overlapsProtected(root, crop, 0)) {
-            retryHint("此区域无法截图，请框选正文或使用剪贴板。");
+            retryHint("此区域无法截图，请点正文或使用剪贴板。");
             return;
         }
         FrameLayout session = overlay;
@@ -384,16 +272,8 @@ public final class PassagePicker extends AccessibilityService {
                         if (section != screen) section.recycle();
                         screen.recycle();
                         session.setAlpha(1f);
-                        PassageOcr.read(pixels, x - crop.left, y - crop.top, box != null, dp(8),
-                                (text, error) -> {
-                                    if (overlay == session && box == null && error == null
-                                            && text != null && !text.isEmpty() && !isChrome(text)) {
-                                        recognizing = false;
-                                        collectionWindow = window.getId();
-                                        collected = CollectedPassage.merge(collected, text);
-                                        showPreview();
-                                    } else finishOcr(session, text, error);
-                                });
+                        PassageOcr.read(pixels, x - crop.left, y - crop.top, longPost, dp(16),
+                                (text, error) -> finishOcr(session, text, error));
                     } catch (RuntimeException e) { onFailure(-1); }
                 }
             };
@@ -411,8 +291,8 @@ public final class PassagePicker extends AccessibilityService {
         session.setAlpha(1f);
         if (error != null) retryHint(error);
         else if (text == null || text.isEmpty() || CHROME.matcher(text).matches())
-            retryHint("这里没识别到正文。长按后拖动可框选。");
-        else if (text.length() > 6000) retryHint("这段超过 6000 字符，请框选较短片段。");
+            retryHint("这里没识别到正文。请点段落中的另一行。");
+        else if (text.length() > 6000) retryHint("这段超过 6000 字符，请点较短段落。");
         else showResult(text);
     }
 
@@ -436,50 +316,10 @@ public final class PassagePicker extends AccessibilityService {
         return false;
     }
 
-    private void showPreview() {
-        if (overlay == null || preview != null) return;
-        main.removeCallbacks(timeout);
-        LinearLayout sheet = new LinearLayout(this);
-        preview = sheet;
-        sheet.setClickable(true);
-        sheet.setOrientation(LinearLayout.VERTICAL);
-        sheet.setPadding(dp(16), dp(12), dp(16), dp(12));
-        sheet.setBackgroundColor(0xffecf6ef);
-        TextView title = new TextView(this);
-        title.setText("已收集原文 · 可编辑");
-        title.setTextColor(Panel.INK);
-        sheet.addView(title);
-        android.widget.EditText source = new android.widget.EditText(this);
-        source.setText(collected);
-        source.setTextSize(16);
-        source.setMaxLines(7);
-        source.setMinLines(2);
-        sheet.setFocusableInTouchMode(true);
-        sheet.addView(source);
-        LinearLayout actions = new LinearLayout(this);
-        sheet.addView(actions);
-        addAction(actions, "继续收集", v -> {
-            String draft = source.getText().toString().trim();
-            if (draft.isEmpty()) { source.setError("请保留要收集的文字"); return; }
-            collected = draft;
-            dismiss(false);
-            open();
-        });
-        addAction(actions, "翻译已选内容", v -> {
-            String draft = source.getText().toString().trim();
-            if (draft.isEmpty() || draft.length() > 6000) {
-                source.setError("请保留 1 至 6000 个字符"); return;
-            }
-            showResult(draft);
-        });
-        overlay.addView(sheet, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-        sheet.requestFocus();
-    }
-
     private void retryHint(String message) {
         hint.setText(message);
         main.removeCallbacks(timeout);
-        if (collected.isEmpty()) main.postDelayed(timeout, 30000);
+        main.postDelayed(timeout, 30000);
     }
 
     private void showResult(String text) {

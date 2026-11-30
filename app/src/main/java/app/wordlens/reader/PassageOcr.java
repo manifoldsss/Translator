@@ -11,11 +11,12 @@ import java.util.ArrayList;
 import java.util.List;
 
 final class PassageOcr {
+    static final int SHORT_LIMIT = 500;
     interface Result {
         void accept(String text, String error);
     }
 
-    static void read(Bitmap pixels, int x, int y, boolean manual, int tolerance, Result result) {
+    static void read(Bitmap pixels, int x, int y, boolean longPost, int tolerance, Result result) {
         TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
         try {
             recognizer.process(InputImage.fromBitmap(pixels, 0)).addOnCompleteListener(task -> {
@@ -23,9 +24,13 @@ final class PassageOcr {
                     if (!task.isSuccessful()) result.accept(null, "本机文字识别失败，请重试。");
                     else {
                         Text page = task.getResult();
-                        Text.TextBlock hit = manual ? null : blockAt(page, x, y, tolerance);
-                        String text = manual ? format(page.getTextBlocks())
-                                : hit == null ? "" : format(passageBlocks(page, hit, tolerance));
+                        Text.TextBlock hit = blockAt(page, x, y, tolerance);
+                        String text = "";
+                        if (hit != null) {
+                            List<Text.TextBlock> nearby = passageBlocks(page, hit, tolerance);
+                            text = format(nearby);
+                            if (longPost || text.length() > SHORT_LIMIT) text = paragraphAt(hit, y);
+                        }
                         result.accept(text.trim(), null);
                     }
                 } finally {
@@ -38,6 +43,32 @@ final class PassageOcr {
             pixels.recycle();
             throw e;
         }
+    }
+
+    private static String paragraphAt(Text.TextBlock hit, int y) {
+        List<Text.Line> lines = hit.getLines();
+        int target = 0, distance = Integer.MAX_VALUE;
+        for (int i = 0; i < lines.size(); i++) {
+            Rect b = lines.get(i).getBoundingBox();
+            if (b == null) continue;
+            int d = Math.abs(b.centerY() - y);
+            if (d < distance) { distance = d; target = i; }
+        }
+        int start = target, end = target;
+        while (start > 0 && sameParagraph(lines.get(start - 1), lines.get(start))) start--;
+        while (end + 1 < lines.size() && sameParagraph(lines.get(end), lines.get(end + 1))) end++;
+        OcrParagraphs result = new OcrParagraphs();
+        for (Text.Line line : lines.subList(start, end + 1)) {
+            Rect b = line.getBoundingBox();
+            String words = line.getText().trim();
+            if (!words.isEmpty()) result.append(words, b == null ? 0 : b.top, b == null ? 0 : b.bottom, false);
+        }
+        return result.toString();
+    }
+
+    private static boolean sameParagraph(Text.Line previous, Text.Line current) {
+        Rect a = previous.getBoundingBox(), b = current.getBoundingBox();
+        return a != null && b != null && b.top - a.bottom <= 0.8 * Math.max(a.height(), b.height());
     }
 
     private static List<Text.TextBlock> passageBlocks(Text page, Text.TextBlock hit, int tolerance) {
