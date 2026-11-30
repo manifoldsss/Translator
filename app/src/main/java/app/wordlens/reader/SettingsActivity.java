@@ -70,7 +70,8 @@ public final class SettingsActivity extends Activity {
         panel.text("使用 Google 离线前，请先下载所需的翻译包。建议使用 Wi-Fi。", 15, false);
         TranslationLanguages languages = TranslationLanguages.load(this);
         languagePicker(p, "原文语言", TranslationLanguages.SOURCE, languages.source, true);
-        languagePicker(p, "目标语言", TranslationLanguages.TARGET, languages.target, false);
+        languagePicker(p, "目标语言", TranslationLanguages.TARGET,
+                p.getString(TranslationLanguages.TARGET, TranslationLanguages.SYSTEM), false);
         panel.action("Google 离线翻译包", v -> showTranslationPacks());
         panel.action("截图识字语言包", v -> chooseOcr());
 
@@ -254,7 +255,7 @@ public final class SettingsActivity extends Activity {
     private void languagePicker(SharedPreferences prefs, String label, String setting, String selected, boolean source) {
         ArrayList<String> tags = new ArrayList<>(TranslateLanguage.getAllLanguages());
         tags.sort((a, b) -> TranslationLanguages.name(a).compareTo(TranslationLanguages.name(b)));
-        if (source) tags.add(0, TranslationLanguages.AUTO);
+        tags.add(0, source ? TranslationLanguages.AUTO : TranslationLanguages.SYSTEM);
         String[] names = new String[tags.size()];
         for (int i = 0; i < names.length; i++) names[i] = TranslationLanguages.name(tags.get(i));
 

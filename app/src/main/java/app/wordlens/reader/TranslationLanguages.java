@@ -2,14 +2,19 @@ package app.wordlens.reader;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.content.res.Resources;
+import android.os.Build;
 import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.nl.languageid.LanguageIdentification;
 import com.google.mlkit.nl.languageid.LanguageIdentifier;
+import com.google.mlkit.nl.translate.TranslateLanguage;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
 final class TranslationLanguages {
     static final String AUTO = "auto";
+    static final String SYSTEM = "system";
     static final String SOURCE = "source_language";
     static final String TARGET = "target_language";
     final String source;
@@ -22,7 +27,24 @@ final class TranslationLanguages {
 
     static TranslationLanguages load(Context context) {
         SharedPreferences prefs = Account.prefs(context);
-        return new TranslationLanguages(prefs.getString(SOURCE, "en"), prefs.getString(TARGET, "zh"));
+        String target = prefs.getString(TARGET, SYSTEM);
+        return new TranslationLanguages(prefs.getString(SOURCE, "en"),
+                SYSTEM.equals(target) ? systemTarget() : target);
+    }
+
+    static String systemTarget() {
+        Configuration configuration = Resources.getSystem().getConfiguration();
+        if (Build.VERSION.SDK_INT >= 24) {
+            android.os.LocaleList locales = configuration.getLocales();
+            for (int i = 0; i < locales.size(); i++) {
+                String language = TranslateLanguage.fromLanguageTag(locales.get(i).getLanguage());
+                if (language != null) return language;
+            }
+        } else if (configuration.locale != null) {
+            String language = TranslateLanguage.fromLanguageTag(configuration.locale.getLanguage());
+            if (language != null) return language;
+        }
+        return "zh";
     }
 
     String identifySource(String text) throws Exception {
@@ -40,6 +62,7 @@ final class TranslationLanguages {
 
     static String name(String tag) {
         if (AUTO.equals(tag)) return "自动识别";
+        if (SYSTEM.equals(tag)) return "跟随系统语言（" + name(systemTarget()) + "）";
         if ("zh".equals(tag)) return "简体中文";
         return Locale.forLanguageTag(tag).getDisplayName(Locale.SIMPLIFIED_CHINESE);
     }
