@@ -39,6 +39,9 @@ public final class PassagePicker extends AccessibilityService {
     private boolean awaitingArm;
     private boolean diagnosticTap;
     private boolean recognizing;
+    private String collected = "";
+    private int collectionWindow = -1;
+    private LinearLayout preview;
     private final Runnable arm = this::armNow;
     private final Runnable timeout = this::dismiss;
 
@@ -52,6 +55,8 @@ public final class PassagePicker extends AccessibilityService {
                     + "|translate(?: post)?|show more|see more|promoted|喜欢|点赞|关注|转发|浏览|回复|翻译)(?:\\s*[0-9.,万千kmb]+)?");
 
     static boolean available() { return connected != null; }
+
+    static boolean isChrome(String text) { return CHROME.matcher(text.trim()).matches(); }
 
     static boolean beginPicking() {
         if (connected == null) return false;
@@ -123,7 +128,7 @@ public final class PassagePicker extends AccessibilityService {
                 retryHint("拖到文字另一角，松手识别");
             };
             @Override public boolean onTouch(View v, MotionEvent event) {
-                if (recognizing) return true;
+                if (recognizing || preview != null) return true;
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         downX = event.getRawX(); downY = event.getRawY(); moved = false;
@@ -185,7 +190,7 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText("点正文翻译 · 长按拖动框选");
+        hint.setText(collected.isEmpty() ? "点正文翻译 · 长按拖动框选" : "向上滑，再点下一屏正文");
         // 只有用户主动长按时才记录一次结构诊断（不含正文）
         hint.setOnLongClickListener(v -> {
             diagnosticTap = true;
@@ -196,7 +201,10 @@ public final class PassagePicker extends AccessibilityService {
         hint.setTextSize(15);
         hint.setTextColor(Panel.INK);
         bar.addView(hint, new LinearLayout.LayoutParams(0, -2, 1));
-        addAction(bar, "剪贴板", v -> {
+        if (!collected.isEmpty()) addAction(bar, "已收集", v -> {
+            if (!recognizing) showPreview();
+        });
+        else addAction(bar, "剪贴板", v -> {
             dismiss();
             startActivity(new Intent(this, ClipboardLookupActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK));
@@ -215,7 +223,7 @@ public final class PassagePicker extends AccessibilityService {
             overlay = layer;
             BubbleService.showBall(false);
             layer.requestFocus();
-            main.postDelayed(timeout, 30000);
+            if (collected.isEmpty()) main.postDelayed(timeout, 30000);
         } catch (RuntimeException e) {
             Toast.makeText(this, "点选窗口未能打开。请检查点选服务是否已开启。", Toast.LENGTH_SHORT).show();
         }
@@ -235,12 +243,20 @@ public final class PassagePicker extends AccessibilityService {
     private void dismiss() { dismiss(true); }
 
     private void dismiss(boolean showBall) {
+        if (showBall) {
+            collected = "";
+            collectionWindow = -1;
+        }
+        preview = null;
         main.removeCallbacks(timeout);
         main.removeCallbacks(arm);
         awaitingArm = false;
         diagnosticTap = false;
         recognizing = false;
-        if (overlay == null) return;
+        if (overlay == null) {
+            if (showBall) BubbleService.showBall(true);
+            return;
+        }
         if (overlay.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(overlay);
         overlay = null;
         hint = null;
@@ -290,6 +306,12 @@ public final class PassagePicker extends AccessibilityService {
                     traceNode(root, x, y, 0, new int[]{128});
                     retryHint("已记录本次点击的结构。再点正文可翻译。");
                 }
+                return;
+            }
+            if (!collected.isEmpty()) {
+                if (root == null || root.getWindowId() != collectionWindow) {
+                    retryHint("请回到原帖，或点「已收集」查看原文。");
+                } else startOcr(root, x, y, null);
                 return;
             }
             text = root == null ? null : passageAt(root, x, y);
@@ -363,7 +385,15 @@ public final class PassagePicker extends AccessibilityService {
                         screen.recycle();
                         session.setAlpha(1f);
                         PassageOcr.read(pixels, x - crop.left, y - crop.top, box != null, dp(8),
-                                (text, error) -> finishOcr(session, text, error));
+                                (text, error) -> {
+                                    if (overlay == session && box == null && error == null
+                                            && text != null && !text.isEmpty() && !isChrome(text)) {
+                                        recognizing = false;
+                                        collectionWindow = window.getId();
+                                        collected = CollectedPassage.merge(collected, text);
+                                        showPreview();
+                                    } else finishOcr(session, text, error);
+                                });
                     } catch (RuntimeException e) { onFailure(-1); }
                 }
             };
@@ -406,10 +436,50 @@ public final class PassagePicker extends AccessibilityService {
         return false;
     }
 
+    private void showPreview() {
+        if (overlay == null || preview != null) return;
+        main.removeCallbacks(timeout);
+        LinearLayout sheet = new LinearLayout(this);
+        preview = sheet;
+        sheet.setClickable(true);
+        sheet.setOrientation(LinearLayout.VERTICAL);
+        sheet.setPadding(dp(16), dp(12), dp(16), dp(12));
+        sheet.setBackgroundColor(0xffecf6ef);
+        TextView title = new TextView(this);
+        title.setText("已收集原文 · 可编辑");
+        title.setTextColor(Panel.INK);
+        sheet.addView(title);
+        android.widget.EditText source = new android.widget.EditText(this);
+        source.setText(collected);
+        source.setTextSize(16);
+        source.setMaxLines(7);
+        source.setMinLines(2);
+        sheet.setFocusableInTouchMode(true);
+        sheet.addView(source);
+        LinearLayout actions = new LinearLayout(this);
+        sheet.addView(actions);
+        addAction(actions, "继续收集", v -> {
+            String draft = source.getText().toString().trim();
+            if (draft.isEmpty()) { source.setError("请保留要收集的文字"); return; }
+            collected = draft;
+            dismiss(false);
+            open();
+        });
+        addAction(actions, "翻译已选内容", v -> {
+            String draft = source.getText().toString().trim();
+            if (draft.isEmpty() || draft.length() > 6000) {
+                source.setError("请保留 1 至 6000 个字符"); return;
+            }
+            showResult(draft);
+        });
+        overlay.addView(sheet, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        sheet.requestFocus();
+    }
+
     private void retryHint(String message) {
         hint.setText(message);
         main.removeCallbacks(timeout);
-        main.postDelayed(timeout, 30000);
+        if (collected.isEmpty()) main.postDelayed(timeout, 30000);
     }
 
     private void showResult(String text) {

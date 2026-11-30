@@ -7,7 +7,7 @@ import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
-import java.util.Collections;
+import java.util.ArrayList;
 import java.util.List;
 
 final class PassageOcr {
@@ -25,7 +25,7 @@ final class PassageOcr {
                         Text page = task.getResult();
                         Text.TextBlock hit = manual ? null : blockAt(page, x, y, tolerance);
                         String text = manual ? format(page.getTextBlocks())
-                                : hit == null ? "" : format(Collections.singletonList(hit));
+                                : hit == null ? "" : format(passageBlocks(page, hit, tolerance));
                         result.accept(text.trim(), null);
                     }
                 } finally {
@@ -38,6 +38,28 @@ final class PassageOcr {
             pixels.recycle();
             throw e;
         }
+    }
+
+    private static List<Text.TextBlock> passageBlocks(Text page, Text.TextBlock hit, int tolerance) {
+        List<Text.TextBlock> blocks = new ArrayList<>(page.getTextBlocks());
+        blocks.removeIf(block -> block.getBoundingBox() == null);
+        blocks.sort(java.util.Comparator.comparingInt(block -> block.getBoundingBox().top));
+        int start = blocks.indexOf(hit), end = start;
+        if (start < 0) return java.util.Collections.singletonList(hit);
+        while (start > 0 && adjacent(blocks.get(start - 1), blocks.get(start), tolerance)) start--;
+        while (end + 1 < blocks.size() && adjacent(blocks.get(end), blocks.get(end + 1), tolerance)) end++;
+        return blocks.subList(start, end + 1);
+    }
+
+    private static boolean adjacent(Text.TextBlock a, Text.TextBlock b, int tolerance) {
+        Rect first = a.getBoundingBox(), next = b.getBoundingBox();
+        int h1 = first.height() / Math.max(1, a.getLines().size());
+        int h2 = next.height() / Math.max(1, b.getLines().size());
+        int gap = next.top - first.bottom;
+        return Math.abs(first.left - next.left) <= 2 * tolerance
+                && gap >= -tolerance && gap <= 2 * Math.max(h1, h2)
+                && Math.min(h1, h2) * 3 >= 2 * Math.max(h1, h2)
+                && !PassagePicker.isChrome(a.getText()) && !PassagePicker.isChrome(b.getText());
     }
 
     private static String format(List<Text.TextBlock> blocks) {
