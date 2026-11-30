@@ -4,18 +4,47 @@ import android.content.Context;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import com.google.android.gms.tasks.Tasks;
+import com.google.android.gms.tasks.Task;
+import com.google.mlkit.common.model.DownloadConditions;
+import com.google.mlkit.common.model.RemoteModelManager;
 import com.google.mlkit.nl.translate.TranslateLanguage;
+import com.google.mlkit.nl.translate.TranslateRemoteModel;
 import com.google.mlkit.nl.translate.Translation;
 import com.google.mlkit.nl.translate.Translator;
 import com.google.mlkit.nl.translate.TranslatorOptions;
 import java.util.concurrent.TimeUnit;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 
 final class GoogleOffline {
     static final String NAME = "Google 离线";
     static final String CACHE_ID = "mlkit";
+    private static final Map<String, Task<Void>> downloads = new HashMap<>();
 
     static boolean selected(Context context) {
         return Account.prefs(context).getBoolean("google_offline", false);
+    }
+
+    static Task<Set<TranslateRemoteModel>> downloadedModels() {
+        return RemoteModelManager.getInstance().getDownloadedModels(TranslateRemoteModel.class);
+    }
+
+    static Task<Void> download(String language) {
+        Task<Void> pending = downloads.get(language);
+        if (pending != null && !pending.isComplete()) return pending;
+        Task<Void> task = RemoteModelManager.getInstance().download(
+                new TranslateRemoteModel.Builder(language).build(), new DownloadConditions.Builder().build());
+        downloads.put(language, task);
+        task.addOnCompleteListener(done -> {
+            if (downloads.get(language) == done) downloads.remove(language);
+        });
+        return task;
+    }
+
+    static boolean downloading(String language) {
+        Task<Void> task = downloads.get(language);
+        return task != null && !task.isComplete();
     }
 
     static String translate(String text, String source, String target) throws Exception {
@@ -23,13 +52,20 @@ final class GoogleOffline {
         if (supportedSource == null)
             throw new Completion.ServiceError("Google 离线暂不支持此原文语言，请换成 LLM 或手动选择。");
         if (supportedSource.equals(target)) return text;
+        Set<TranslateRemoteModel> installed = Tasks.await(downloadedModels(), 10, TimeUnit.SECONDS);
+        for (String language : new String[]{supportedSource, target}) {
+            if (!TranslateLanguage.ENGLISH.equals(language)
+                    && !installed.contains(new TranslateRemoteModel.Builder(language).build())) {
+                throw new Completion.ServiceError("缺少" + TranslationLanguages.name(language)
+                        + "离线翻译包。请到句中词设置 → Google 离线翻译包下载。");
+            }
+        }
         TranslatorOptions options = new TranslatorOptions.Builder()
                 .setSourceLanguage(supportedSource)
                 .setTargetLanguage(target)
                 .build();
         Translator translator = Translation.getClient(options);
         try {
-            Tasks.await(translator.downloadModelIfNeeded(), 2, TimeUnit.MINUTES);
             return Tasks.await(translator.translate(text), 30, TimeUnit.SECONDS);
         } finally {
             translator.close();

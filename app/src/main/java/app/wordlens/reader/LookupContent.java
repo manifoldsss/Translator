@@ -96,7 +96,7 @@ final class LookupContent {
                 catch (Completion.ServiceError e) { problem = e.getMessage(); }
                 catch (org.json.JSONException e) { problem = "响应格式不兼容，请检查 Chat Completions 服务地址。"; }
                 catch (Exception e) {
-                    problem = request == null ? "Google 离线翻译未完成。首次使用请联网下载语言包，再点重试。"
+                    problem = request == null ? "Google 离线翻译未完成。请检查语言包状态，或重试。"
                             : "未能完成请求，请检查网络或稍后重试。";
                 }
                 final String value = answer, failure = problem;
@@ -169,7 +169,7 @@ final class LookupContent {
     private void draw() {
         panel.body.removeAllViews();
         Selection sel = session.selection;
-        panel.text(session.google ? GoogleOffline.NAME : "LLM", 13, true).setTextColor(Panel.TEAL);
+        panel.engineLabel.setText(session.google ? GoogleOffline.NAME : "LLM");
         panel.readingBack.setVisibility(session.offset >= 0 && sel.singleWord < 0 ? View.VISIBLE : View.GONE);
         panel.readingBack.setOnClickListener(v -> backToReading());
         if (sel.singleWord < 0 && session.offset < 0) {
@@ -196,7 +196,7 @@ final class LookupContent {
             panel.text("未获取到原句 · 常见释义", 12, false).setTextColor(0xff596d62);
         if (session.study) panel.text("详细学习", 16, true);
         String output = session.results.get(session.resultKey());
-        String loading = session.google ? "正在准备 Google 离线翻译…" : "正在查询…";
+        String loading = session.google ? "正在离线翻译…" : "正在查询…";
         panel.text(output != null ? output : session.error != null ? session.error : loading, 16, false);
         if (session.google && output != null) GoogleOffline.showAttribution(panel.body);
         LinearLayout actions = new LinearLayout(panel.host);

@@ -65,10 +65,11 @@ public final class SettingsActivity extends Activity {
             p.edit().putBoolean("google_offline", id == google.getId()).apply();
             if (getCallingActivity() != null) setResult(RESULT_OK);
         });
-        panel.text("Google 离线首次翻译需联网下载语言包，建议使用 Wi-Fi。下载后可离线使用，无需 API Key。", 15, false);
+        panel.text("使用 Google 离线前，请先下载所需的翻译包。建议使用 Wi-Fi。", 15, false);
         TranslationLanguages languages = TranslationLanguages.load(this);
         languagePicker(p, "原文语言", TranslationLanguages.SOURCE, languages.source, true);
         languagePicker(p, "目标语言", TranslationLanguages.TARGET, languages.target, false);
+        panel.action("Google 离线翻译包", v -> showTranslationPacks());
         panel.action("截图识字语言包", v -> chooseOcr());
 
         panel.text("LLM 配置", 20, true);
@@ -92,6 +93,65 @@ public final class SettingsActivity extends Activity {
         panel.text("存储：API Key 用系统 Keystore 加密后只存在本机；查询历史只保留最近 100 条，可随时清除。", 15, false);
         panel.text("部分自动译文由 Google 提供。Google 对译文不作明示或默示保证，包括准确性、可靠性、适销性、特定用途适用性及不侵权。", 14, false);
         panel.text("句中词无需注册。源码：github.com/manifoldsss/Translator", 15, false);
+    }
+
+    private void showTranslationPacks() {
+        TranslationLanguages current = TranslationLanguages.load(this);
+        ArrayList<String> tags = new ArrayList<>(TranslateLanguage.getAllLanguages());
+        tags.sort((a, b) -> TranslationLanguages.name(a).compareTo(TranslationLanguages.name(b)));
+        if (tags.remove(current.target)) tags.add(0, current.target);
+        if (!current.source.equals(current.target) && tags.remove(current.source)) tags.add(0, current.source);
+
+        GoogleOffline.downloadedModels().addOnCompleteListener(this, task -> {
+            if (isFinishing()) return;
+            if (!task.isSuccessful()) {
+                Toast.makeText(this, "无法读取离线翻译包状态，请重试。", Toast.LENGTH_LONG).show();
+                return;
+            }
+            java.util.Set<String> installed = new java.util.HashSet<>();
+            for (var model : task.getResult()) installed.add(model.getLanguage());
+            installed.add(TranslateLanguage.ENGLISH);
+            String[] rows = new String[tags.size()];
+            for (int i = 0; i < rows.length; i++) {
+                String language = tags.get(i);
+                String state = installed.contains(language) ? "已就绪"
+                        : GoogleOffline.downloading(language) ? "正在下载" : "未下载";
+                rows[i] = TranslationLanguages.name(language) + " · " + state;
+            }
+            new AlertDialog.Builder(this).setTitle("Google 离线翻译包")
+                    .setItems(rows, (dialog, index) -> {
+                        String language = tags.get(index);
+                        if (!installed.contains(language)) showTranslationDownload(language);
+                    }).setNegativeButton("关闭", null).show();
+        });
+    }
+
+    private void showTranslationDownload(String language) {
+        String name = TranslationLanguages.name(language);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(name + "离线翻译包")
+                .setMessage("建议使用 Wi-Fi，语言包通常约 30 MB。")
+                .setNegativeButton("关闭", null)
+                .setPositiveButton("下载", null).create();
+        dialog.show();
+        Button download = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
+        Runnable start = () -> {
+            dialog.setMessage("正在下载并安装 " + name + "…\n关闭此窗口后，可以从语言包列表回来查看。");
+            download.setEnabled(false);
+            GoogleOffline.download(language).addOnCompleteListener(this, task -> {
+                if (!dialog.isShowing()) return;
+                if (task.isSuccessful()) {
+                    dialog.setMessage(name + "离线翻译包已就绪。");
+                    download.setVisibility(android.view.View.GONE);
+                } else {
+                    dialog.setMessage("下载失败，请检查网络和可用存储空间后重试。");
+                    download.setText("重试");
+                    download.setEnabled(true);
+                }
+            });
+        };
+        download.setOnClickListener(v -> start.run());
+        if (GoogleOffline.downloading(language)) start.run();
     }
 
     private void chooseOcr() {

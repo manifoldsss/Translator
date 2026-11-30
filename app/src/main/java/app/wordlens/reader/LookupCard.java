@@ -47,16 +47,16 @@ final class LookupCard {
         card.setClipToOutline(true);
         window.setElevation(dp(8));
 
-        LinearLayout bar = new LinearLayout(host);
-        bar.setGravity(Gravity.CENTER_VERTICAL);
-        bar.setPadding(dp(8), 0, dp(3), 0);
+        FrameLayout bar = new FrameLayout(host);
         TextView back = new TextView(host);
         back.setText("← 返回原文");
         back.setTextColor(Panel.TEAL);
         back.setTextSize(15);
         back.setGravity(Gravity.CENTER);
         back.setVisibility(View.GONE);
-        bar.addView(back, dp(88), dp(40));
+        FrameLayout.LayoutParams backLocation = new FrameLayout.LayoutParams(dp(88), dp(40), Gravity.START);
+        backLocation.leftMargin = dp(8);
+        bar.addView(back, backLocation);
 
         // 顶部横杠只负责上下调高度
         FrameLayout grip = new FrameLayout(host);
@@ -67,7 +67,7 @@ final class LookupCard {
         shape.setCornerRadius(dp(3));
         line.setBackground(shape);
         grip.addView(line, new FrameLayout.LayoutParams(dp(34), dp(4), Gravity.CENTER));
-        bar.addView(grip, new LinearLayout.LayoutParams(0, dp(40), 1));
+        bar.addView(grip, new FrameLayout.LayoutParams(dp(64), dp(40), Gravity.CENTER));
         grip.setOnTouchListener(new View.OnTouchListener() {
             float downY;
             int startHeight;
@@ -97,8 +97,18 @@ final class LookupCard {
         close.setGravity(Gravity.CENTER);
         close.setContentDescription("关闭");
         close.setOnClickListener(v -> closeCard.run());
-        bar.addView(close, dp(44), dp(40));
-        card.addView(bar);
+        bar.addView(close, new FrameLayout.LayoutParams(dp(44), dp(40), Gravity.END));
+        TextView engine = new TextView(host);
+        engine.setTextColor(Panel.TEAL);
+        engine.setTextSize(12);
+        engine.setSingleLine(true);
+        engine.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        engine.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        FrameLayout.LayoutParams engineLocation = new FrameLayout.LayoutParams(
+                Math.max(0, Math.min(dp(104), width / 2 - dp(82))), dp(40), Gravity.END);
+        engineLocation.rightMargin = dp(44);
+        bar.addView(engine, engineLocation);
+        card.addView(bar, new LinearLayout.LayoutParams(-1, dp(40)));
 
         ScrollView scroll = new ScrollView(host) {
             @Override protected void onMeasure(int w, int h) {
@@ -109,6 +119,7 @@ final class LookupCard {
         };
         panel = new Panel(host, scroll, true);
         panel.readingBack = back;
+        panel.engineLabel = engine;
         card.addView(scroll);
         window.setContentView(card);
         align();

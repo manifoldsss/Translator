@@ -15,6 +15,7 @@ final class Panel {
     final LinearLayout body;
     final ScrollView scroll;
     TextView readingBack;
+    TextView engineLabel;
     static final int INK = 0xff172e31, TEAL = 0xff126d64;
 
     Panel(Activity host) {
