@@ -36,6 +36,7 @@ public final class PassagePicker extends AccessibilityService {
     private final Runnable timeout = this::dismiss;
 
     private static final String TAG = "WordLensTree";
+    private static final int SWIPE_CANCEL_DP = 28;
     /** 各家的正文控件命名：tweet_text / post_body / status_content / note_text … */
     private static final java.util.regex.Pattern BODY_ID = java.util.regex.Pattern.compile(
             "(?i).*/(tweet|post|status|note)[_a-z0-9]*(text|body|content)[_a-z0-9]*");
@@ -97,23 +98,23 @@ public final class PassagePicker extends AccessibilityService {
         });
         layer.setOnTouchListener(new View.OnTouchListener() {
             float downX, downY;
-            boolean moved;
+            boolean multiTouch;
             @Override public boolean onTouch(View v, MotionEvent event) {
                 if (recognizing) return true;
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
-                        downX = event.getRawX(); downY = event.getRawY(); moved = false;
-                        return true;
-                    case MotionEvent.ACTION_MOVE:
-                        if (Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > dp(8)) moved = true;
+                        downX = event.getRawX();
+                        downY = event.getRawY();
+                        multiTouch = false;
                         return true;
                     case MotionEvent.ACTION_POINTER_DOWN:
-                        moved = true;
+                        multiTouch = true;
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (moved || Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > dp(8))
+                        if (multiTouch || Math.abs(event.getRawY() - downY) >= dp(SWIPE_CANCEL_DP))
                             dismiss();
-                        else pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
+                        else if (Math.abs(event.getRawX() - downX) < dp(SWIPE_CANCEL_DP))
+                            pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
                         return true;
                     default:
                         return true;
@@ -244,12 +245,10 @@ public final class PassagePicker extends AccessibilityService {
         }
         FrameLayout session = overlay;
         recognizing = true;
-        // Release the page to normal interaction while the requested capture finishes.
-        WindowManager.LayoutParams layout = (WindowManager.LayoutParams) session.getLayoutParams();
-        layout.flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
-        getSystemService(WindowManager.class).updateViewLayout(session, layout);
-        session.setAlpha(0f);
+        retryHint("正在识别正文…");
         boolean byWindow = Build.VERSION.SDK_INT >= 34;
+        // A window capture excludes accessibility overlays. Hide only for the older display capture.
+        if (!byWindow) session.setAlpha(0f);
         Runnable capture = () -> {
             if (overlay != session) return;
             AccessibilityNodeInfo current = targetRoot(x, y);
@@ -264,6 +263,7 @@ public final class PassagePicker extends AccessibilityService {
                 @Override public void onSuccess(ScreenshotResult shot) {
                     try (android.hardware.HardwareBuffer buffer = shot.getHardwareBuffer()) {
                         if (overlay != session) return;
+                        session.setAlpha(1f);
                         android.graphics.Bitmap screen = android.graphics.Bitmap.wrapHardwareBuffer(buffer, shot.getColorSpace());
                         if (screen == null) { onFailure(-1); return; }
                         Rect src = new Rect(crop);
@@ -288,7 +288,8 @@ public final class PassagePicker extends AccessibilityService {
                 else takeScreenshot(android.view.Display.DEFAULT_DISPLAY, getMainExecutor(), callback);
             } catch (RuntimeException e) { callback.onFailure(-1); }
         };
-        session.postDelayed(capture, byWindow ? 0 : 100);
+        if (byWindow) capture.run();
+        else main.postDelayed(capture, 100);
     }
 
     private void finishOcr(FrameLayout session, String text, String error) {
@@ -322,8 +323,10 @@ public final class PassagePicker extends AccessibilityService {
     }
 
     private void pickFailed(String message) {
-        dismiss();
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+        if (overlay == null) return;
+        recognizing = false;
+        overlay.setAlpha(1f);
+        retryHint(message);
     }
 
     private void retryHint(String message) {
