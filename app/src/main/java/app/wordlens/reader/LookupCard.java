@@ -13,12 +13,13 @@ import android.widget.*;
 
 /** 固定在屏幕底部、只能上下调高度的小卡片。 */
 final class LookupCard {
+    private static final int SURFACE_COLOR = 0xfffffdf7;
     final Panel panel;
     private final Context host;
     private final Window window;
     private final LinearLayout card;
-    private final int safeHeight, edge, width;
-    private int bottomGap;
+    private final int safeHeight, edge, width, windowWidth, navigationHeight;
+    private int footerHeight;
     private int preferredHeight;
     private final SharedPreferences placement;
 
@@ -31,9 +32,11 @@ final class LookupCard {
         this.host = host;
         this.window = window;
         edge = dp(8);
-        bottomGap = edge;
         Rect safe = availableBounds();
         safeHeight = safe.height();
+        windowWidth = safe.width();
+        navigationHeight = bottomNavigationHeight();
+        footerHeight = edge + navigationHeight;
         placement = host.getSharedPreferences("lookup_position", Context.MODE_PRIVATE);
         width = Math.max(1, safe.width() - 2 * edge);
         preferredHeight = Math.min(dp(placement.getInt("heightDp", 0)), maxHeight());
@@ -43,7 +46,7 @@ final class LookupCard {
         card = new LinearLayout(host);
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable surface = new GradientDrawable();
-        surface.setColor(0xfffffdf7);
+        surface.setColor(SURFACE_COLOR);
         surface.setCornerRadius(dp(18));
         surface.setStroke(dp(1), 0xffb9d1c6);
         card.setBackground(surface);
@@ -129,24 +132,48 @@ final class LookupCard {
         panel.readingBack = back;
         panel.engineLabel = engine;
         card.addView(scroll);
-        window.setContentView(card);
-        if (Build.VERSION.SDK_INT >= 30
-                && window.getAttributes().type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
-            // Some devices lay out accessibility overlays against the full display frame.
-            card.getViewTreeObserver().addOnGlobalLayoutListener(this::keepOverlayAboveNavigation);
+        LinearLayout root = new LinearLayout(host);
+        root.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams cardLayout = new LinearLayout.LayoutParams(width, -2);
+        cardLayout.gravity = Gravity.CENTER_HORIZONTAL;
+        root.addView(card, cardLayout);
+        View footer = new View(host);
+        footer.setBackgroundColor(SURFACE_COLOR);
+        footer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        root.addView(footer, new LinearLayout.LayoutParams(-1, footerHeight));
+        window.setContentView(root);
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            root.setOnApplyWindowInsetsListener((view, insets) -> {
+                int height = edge + (insets.isVisible(WindowInsets.Type.ime()) ? 0 : navigationHeight);
+                if (height != footerHeight) {
+                    footerHeight = height;
+                    ViewGroup.LayoutParams layout = footer.getLayoutParams();
+                    layout.height = height;
+                    footer.setLayoutParams(layout);
+                    align();
+                }
+                return insets;
+            });
+            WindowInsetsController controller = window.getInsetsController();
+            if (controller != null) controller.setSystemBarsAppearance(
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                    WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        } else {
+            window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            window.setNavigationBarColor(SURFACE_COLOR);
+            if (Build.VERSION.SDK_INT >= 26) {
+                View decor = window.getDecorView();
+                decor.setSystemUiVisibility(decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+            } else window.setNavigationBarColor(0xff172e31);
         }
         align();
     }
 
-    private void keepOverlayAboveNavigation() {
-        if (!card.isShown() || card.getHeight() == 0) return;
-        int[] location = new int[2];
-        card.getLocationOnScreen(location);
-        int fittedBottom = location[1] + card.getHeight() + bottomGap;
-        int gap = edge + Math.max(0, fittedBottom - availableBounds().bottom);
-        if (gap == bottomGap) return;
-        bottomGap = gap;
-        align();
+    private int bottomNavigationHeight() {
+        if (Build.VERSION.SDK_INT < 30) return 0;
+        return window.getWindowManager().getCurrentWindowMetrics().getWindowInsets()
+                .getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars() | WindowInsets.Type.displayCutout()).bottom;
     }
 
     private Rect availableBounds() {
@@ -182,21 +209,24 @@ final class LookupCard {
         boolean fitChanged = false;
         if (Build.VERSION.SDK_INT >= 30) {
             int types = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-            fitChanged = params.getFitInsetsTypes() != types || !params.isFitInsetsIgnoringVisibility();
+            int sides = WindowInsets.Side.LEFT | WindowInsets.Side.TOP | WindowInsets.Side.RIGHT;
+            fitChanged = params.getFitInsetsTypes() != types || params.getFitInsetsSides() != sides
+                    || !params.isFitInsetsIgnoringVisibility();
             if (fitChanged) {
                 params.setFitInsetsTypes(types);
+                params.setFitInsetsSides(sides);
                 params.setFitInsetsIgnoringVisibility(true);
             }
         }
-        int targetHeight = preferredHeight > 0 ? preferredHeight : WindowManager.LayoutParams.WRAP_CONTENT;
+        int targetHeight = preferredHeight > 0 ? preferredHeight + footerHeight : WindowManager.LayoutParams.WRAP_CONTENT;
         int gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        if (!fitChanged && params.width == width && params.height == targetHeight
-                && params.gravity == gravity && params.x == 0 && params.y == bottomGap) return;
+        if (!fitChanged && params.width == windowWidth && params.height == targetHeight
+                && params.gravity == gravity && params.x == 0 && params.y == 0) return;
         params.gravity = gravity;
-        params.width = width;
+        params.width = windowWidth;
         params.height = targetHeight;
         params.x = 0;
-        params.y = bottomGap;
+        params.y = 0;
         window.setAttributes(params);
     }
 
