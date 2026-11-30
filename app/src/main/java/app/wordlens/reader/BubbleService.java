@@ -25,6 +25,7 @@ public final class BubbleService extends Service {
     private TextView ball;
     private ValueAnimator snapAnimation;
     private static final String STOP = "stop";
+    private static final int EDGE_GAP_DP = 12;
     /** 闲置时半透明，按住时恢复不透明。 */
     private static final float IDLE_ALPHA = 0.42f;
     static boolean running() { return active != null; }
@@ -103,7 +104,7 @@ public final class BubbleService extends Service {
                             return true;
                         case MotionEvent.ACTION_UP:
                             v.setAlpha(IDLE_ALPHA);
-                            if (dragged || (position.x != 0 && position.x != maxX())) snapToEdge();
+                            if (dragged || position.x != edgeX(position.x >= maxX() / 2f)) snapToEdge();
                             if (!dragged) v.performClick();
                             return true;
                         case MotionEvent.ACTION_CANCEL:
@@ -133,11 +134,16 @@ public final class BubbleService extends Service {
     private int maxX() { return Math.max(0, metrics().widthPixels-position.width); }
     private int maxY() { return Math.max(0, metrics().heightPixels-position.height); }
 
+    private int edgeX(boolean right) {
+        int available = maxX();
+        int gap = Math.min(available / 2, Math.round(EDGE_GAP_DP * metrics().density));
+        return right ? available - gap : gap;
+    }
+
     private void snapToEdge() {
         cancelSnap();
-        int right = maxX();
-        boolean dockRight = position.x >= right / 2f;
-        int edge = dockRight ? right : 0;
+        boolean dockRight = position.x >= maxX() / 2f;
+        int edge = edgeX(dockRight);
         getSharedPreferences("bubble", MODE_PRIVATE).edit()
                 .putFloat("x", dockRight ? 1f : 0f)
                 .putFloat("y", position.y / (float) Math.max(1, maxY()))
@@ -162,7 +168,7 @@ public final class BubbleService extends Service {
 
     private void restorePosition() {
         SharedPreferences p=getSharedPreferences("bubble", MODE_PRIVATE);
-        position.x = p.getFloat("x", 1f) >= .5f ? maxX() : 0;
+        position.x = edgeX(p.getFloat("x", 1f) >= .5f);
         position.y = clamp(Math.round(p.getFloat("y", .4f) * maxY()), maxY());
     }
     @Override public void onConfigurationChanged(Configuration config) {
