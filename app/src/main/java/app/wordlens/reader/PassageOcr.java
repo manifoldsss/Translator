@@ -7,6 +7,8 @@ import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+import java.util.Collections;
+import java.util.List;
 
 final class PassageOcr {
     interface Result {
@@ -21,7 +23,9 @@ final class PassageOcr {
                     if (!task.isSuccessful()) result.accept(null, "本机文字识别失败，请重试。");
                     else {
                         Text page = task.getResult();
-                        String text = manual ? page.getText() : blockAt(page, x, y, tolerance);
+                        Text.TextBlock hit = manual ? null : blockAt(page, x, y, tolerance);
+                        String text = manual ? format(page.getTextBlocks())
+                                : hit == null ? "" : format(Collections.singletonList(hit));
                         result.accept(text.trim(), null);
                     }
                 } finally {
@@ -36,8 +40,23 @@ final class PassageOcr {
         }
     }
 
-    private static String blockAt(Text page, int x, int y, int tolerance) {
-        String selected = "";
+    private static String format(List<Text.TextBlock> blocks) {
+        OcrParagraphs paragraphs = new OcrParagraphs();
+        for (Text.TextBlock block : blocks) {
+            boolean first = true;
+            for (Text.Line line : block.getLines()) {
+                String words = line.getText().trim();
+                if (words.isEmpty()) continue;
+                Rect b = line.getBoundingBox();
+                paragraphs.append(words, b == null ? 0 : b.top, b == null ? 0 : b.bottom, first);
+                first = false;
+            }
+        }
+        return paragraphs.toString();
+    }
+
+    private static Text.TextBlock blockAt(Text page, int x, int y, int tolerance) {
+        Text.TextBlock selected = null;
         long best = Long.MAX_VALUE;
         for (Text.TextBlock block : page.getTextBlocks()) {
             for (Text.Line line : block.getLines()) {
@@ -47,7 +66,7 @@ final class PassageOcr {
                 long dy = Math.max(0, Math.max(bounds.top - y, y - bounds.bottom));
                 long distance = dx * dx + dy * dy;
                 if (distance <= (long)tolerance * tolerance && distance < best) {
-                    selected = block.getText();
+                    selected = block;
                     best = distance;
                 }
             }
