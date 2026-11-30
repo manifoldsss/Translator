@@ -12,12 +12,37 @@ final class Journal extends SQLiteOpenHelper {
         if (instance == null) instance = new Journal(c.getApplicationContext());
         return instance;
     }
-    private Journal(Context c) { super(c, "lookups.db", null, 1); }
+    private Journal(Context c) { super(c, "lookups.db", null, 2); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE history(id INTEGER PRIMARY KEY, base TEXT, model TEXT, source TEXT, mode TEXT, answer TEXT, at INTEGER, UNIQUE(base,model,source,mode))");
         db.execSQL("CREATE TABLE usage(base TEXT,model TEXT,input INTEGER,output INTEGER,unknowns INTEGER,PRIMARY KEY(base,model))");
+        createFavorites(db);
     }
-    @Override public void onUpgrade(SQLiteDatabase db,int from,int to) { }
+    @Override public void onUpgrade(SQLiteDatabase db,int from,int to) {
+        if (from < 2) createFavorites(db);
+    }
+
+    private void createFavorites(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE favorites(id INTEGER PRIMARY KEY, word TEXT NOT NULL, source TEXT NOT NULL,"
+                + " offset INTEGER NOT NULL, answer TEXT NOT NULL, engine TEXT NOT NULL, target TEXT NOT NULL,"
+                + " at INTEGER NOT NULL, UNIQUE(source,offset,engine,target))");
+    }
+
+    void favorite(String word, String source, int offset, String answer, String engine, String target) {
+        ContentValues row = new ContentValues();
+        row.put("word", word);
+        row.put("source", source);
+        row.put("offset", offset);
+        row.put("answer", answer);
+        row.put("engine", engine);
+        row.put("target", target);
+        row.put("at", System.currentTimeMillis());
+        getWritableDatabase().replaceOrThrow("favorites", null, row);
+    }
+
+    void removeFavorite(long id) {
+        getWritableDatabase().delete("favorites", "id=?", new String[]{Long.toString(id)});
+    }
     String cached(String base,String model,String source,String mode) {
         try(Cursor c=getReadableDatabase().rawQuery("SELECT answer FROM history WHERE base=? AND model=? AND source=? AND mode=?",new String[]{base,model,source,mode})) {
             return c.moveToFirst()?c.getString(0):null;

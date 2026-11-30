@@ -284,8 +284,8 @@ public final class PassagePicker extends AccessibilityService {
                         android.graphics.Bitmap pixels = section.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
                         if (section != screen) section.recycle();
                         screen.recycle();
-                        PassageOcr.read(pixels, x - crop.left, y - crop.top, source, dp(16),
-                                (text, error) -> finishOcr(session, text, error));
+                        PassageOcr.read(PassagePicker.this, pixels, x - crop.left, y - crop.top, source, dp(16),
+                                (passage, error) -> finishOcr(session, passage, error));
                     } catch (RuntimeException e) { onFailure(-1); }
                 }
             };
@@ -298,14 +298,13 @@ public final class PassagePicker extends AccessibilityService {
         else main.postDelayed(capture, 100);
     }
 
-    private void finishOcr(FrameLayout session, String text, String error) {
+    private void finishOcr(FrameLayout session, PassageOcr.Passage passage, String error) {
         if (overlay != session) return;
         recognizing = false;
         if (error != null) pickFailed(error);
-        else if (text == null || text.isEmpty() || CHROME.matcher(text).matches())
+        else if (passage == null)
             pickFailed("这里没识别到正文。请点段落中的另一行。");
-        else if (text.length() > 6000) pickFailed("这段超过 6000 字符，请点较短段落。");
-        else showResult(text);
+        else showResult(passage.paragraphs, passage.index);
     }
 
     private Rect ocrCrop(AccessibilityNodeInfo root, Rect window, int x, int y) {
@@ -369,6 +368,10 @@ public final class PassagePicker extends AccessibilityService {
     }
 
     private void showResult(String text) {
+        showResult(Collections.singletonList(text), 0);
+    }
+
+    private void showResult(List<String> paragraphs, int index) {
         Dialog dialog = new Dialog(this, android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         android.view.Window window = dialog.getWindow();
         window.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
@@ -394,7 +397,7 @@ public final class PassagePicker extends AccessibilityService {
         resultCard = dialog;
         dismiss();
         BubbleService.showBall(false);
-        content.begin(text, false);
+        content.begin(paragraphs, index, false);
     }
 
     private AccessibilityNodeInfo targetRoot(int x, int y) {

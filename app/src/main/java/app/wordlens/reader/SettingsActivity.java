@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.widget.Toast;
 import android.widget.Button;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -15,6 +16,11 @@ import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import com.google.mlkit.nl.translate.TranslateLanguage;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.android.gms.common.moduleinstall.ModuleInstall;
+import com.google.android.gms.common.moduleinstall.ModuleInstallRequest;
+import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState;
+import com.google.android.gms.common.moduleinstall.InstallStatusListener;
 import java.util.ArrayList;
 
 public final class SettingsActivity extends Activity {
@@ -32,6 +38,7 @@ public final class SettingsActivity extends Activity {
         setTitle("句中词 · 翻译设置");
         panel = new Panel(this);
         panel.action("查询历史与用量", v -> startActivity(new Intent(this, HistoryActivity.class)));
+        panel.action("生词收藏", v -> startActivity(new Intent(this, FavoritesActivity.class)));
         panel.text("划词悬浮球", 22, true);
         panel.text("点「译」翻译剪贴板。开启下方的点选服务后，可以直接点帖子或评论正文。", 15, false);
         bubble = panel.action("", v -> toggleBubble());
@@ -62,6 +69,7 @@ public final class SettingsActivity extends Activity {
         TranslationLanguages languages = TranslationLanguages.load(this);
         languagePicker(p, "原文语言", TranslationLanguages.SOURCE, languages.source, true);
         languagePicker(p, "目标语言", TranslationLanguages.TARGET, languages.target, false);
+        panel.action("截图识字语言包", v -> chooseOcr());
 
         panel.text("LLM 配置", 20, true);
         panel.text("填写兼容 Chat Completions 的服务。使用 LLM 时，选中的文字会发送给此服务。", 16, false);
@@ -84,6 +92,50 @@ public final class SettingsActivity extends Activity {
         panel.text("存储：API Key 用系统 Keystore 加密后只存在本机；查询历史只保留最近 100 条，可随时清除。", 15, false);
         panel.text("部分自动译文由 Google 提供。Google 对译文不作明示或默示保证，包括准确性、可靠性、适销性、特定用途适用性及不侵权。", 14, false);
         panel.text("句中词无需注册。源码：github.com/manifoldsss/Translator", 15, false);
+    }
+
+    private void chooseOcr() {
+        String[] labels = {"跟随原文语言（自动识别时用拉丁文字）", "拉丁文字", "中文", "日文", "韩文"};
+        new AlertDialog.Builder(this).setTitle("截图识字语言包")
+                .setItems(labels, (dialog, index) -> {
+                    if (index < 2) {
+                        Account.prefs(this).edit().putString("ocr_script", index == 0 ? "" : OcrScripts.LATIN.name()).apply();
+                        Toast.makeText(this, "已更新截图识字设置", Toast.LENGTH_SHORT).show();
+                    } else downloadOcr(OcrScripts.values()[index - 1]);
+                }).setNegativeButton("关闭", null).show();
+    }
+
+    private void downloadOcr(OcrScripts script) {
+        TextRecognizer recognizer = script.recognizer();
+        var client = ModuleInstall.getClient(getApplicationContext());
+        TextView message = new TextView(this);
+        message.setPadding(panel.dp(24), panel.dp(16), panel.dp(24), panel.dp(12));
+        message.setText("正在检查 " + script.label + "识字包…");
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("截图识字语言包")
+                .setView(message).setPositiveButton("关闭", null).show();
+        Runnable installed = () -> {
+            if (!dialog.isShowing()) return;
+            Account.prefs(this).edit().putString("ocr_script", script.name()).apply();
+            message.setText(script.label + "识字包已就绪，已设为当前截图识字语言。");
+        };
+        Runnable failed = () -> {
+            if (dialog.isShowing()) message.setText("下载未完成。请检查网络和 Google Play 服务后重试。");
+        };
+        InstallStatusListener listener = update -> {
+            int state = update.getInstallState();
+            if (state == InstallState.STATE_COMPLETED) installed.run();
+            else if (state == InstallState.STATE_FAILED || state == InstallState.STATE_CANCELED) failed.run();
+        };
+        dialog.setOnDismissListener(d -> {
+            client.unregisterListener(listener);
+            recognizer.close();
+        });
+        client.installModules(ModuleInstallRequest.newBuilder().addApi(recognizer).setListener(listener).build())
+                .addOnSuccessListener(response -> {
+                    if (!dialog.isShowing()) return;
+                    if (response.areModulesAlreadyInstalled()) installed.run();
+                    else if (message.getText().toString().startsWith("正在检查")) message.setText("正在下载 " + script.label + "识字包…");
+                }).addOnFailureListener(error -> failed.run());
     }
 
     private void languagePicker(SharedPreferences prefs, String label, String setting, String selected, boolean source) {

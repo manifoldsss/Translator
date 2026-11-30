@@ -9,8 +9,11 @@ import android.text.style.ClickableSpan;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.EditText;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
-import java.util.regex.Matcher;
+import java.util.List;
 
 final class LookupContent {
     private final Panel panel;
@@ -24,7 +27,8 @@ final class LookupContent {
 
     // Keep only this popup's results in memory. Rotation reattaches the view to the same request.
     static final class Session {
-        final Selection selection;
+        Selection selection;
+        final List<String> paragraphs;
         final HashMap<String, String> results = new HashMap<>();
         final Handler main = new Handler(Looper.getMainLooper());
         LookupContent view;
@@ -35,14 +39,19 @@ final class LookupContent {
         int offset;
         boolean study;
         int readingPosition;
+        int paragraph;
+        String draft;
 
-        Session(String text) {
-            selection = new Selection(text);
+        Session(List<String> paragraphs, int paragraph) {
+            this.paragraphs = new ArrayList<>(paragraphs);
+            this.paragraph = paragraph;
+            selection = new Selection(paragraphs.get(paragraph));
             offset = selection.singleWord;
         }
 
         // 末尾带提示词版本：改 prompt 后旧的缓存结果自动失效
         String key() { return offset + "/" + (study ? "study" : "brief") + "/v4"; }
+        String resultKey() { return (google ? "google/" : "llm/") + key(); }
 
         void cancel() {
             if (pending instanceof Completion) ((Completion) pending).cancel();
@@ -52,9 +61,10 @@ final class LookupContent {
         void fetch(Account account) {
             cancel();
             error = null;
-            String key = key();
-            if (results.containsKey(key)) { view.draw(); return; }
+            String key = key(), resultKey = resultKey();
+            if (results.containsKey(resultKey)) { view.draw(); return; }
             int start = offset;
+            Selection selection = this.selection;
             boolean detailed = study;
             TranslationLanguages languagePair = languages;
             Completion request = google ? null : new Completion();
@@ -93,9 +103,9 @@ final class LookupContent {
                 main.post(() -> {
                     if (pending != job) return;
                     pending = null;
-                    if (value != null) results.put(key, value);
+                    if (value != null) results.put(resultKey, value);
                     error = failure;
-                    if (view != null) view.draw();
+                    if (view != null && draft == null) view.draw();
                 });
             }, "wordlens-translation").start();
         }
@@ -108,11 +118,16 @@ final class LookupContent {
 
     final void begin(CharSequence selected, boolean interrupted) {
         String text = selected == null ? "" : selected.toString().trim();
+        begin(Collections.singletonList(text), 0, interrupted);
+    }
+
+    void begin(List<String> paragraphs, int position, boolean interrupted) {
+        String text = paragraphs.get(position);
         if (text.isEmpty() || text.length() > 6000) {
             showMessage(text.isEmpty() ? "请从原应用选中文字后点「翻译」。" : "选区过长，请选择 6000 字符以内的片段。");
             return;
         }
-        session = new Session(text);
+        session = new Session(paragraphs, position);
         session.google = GoogleOffline.selected(panel.host);
         session.languages = TranslationLanguages.load(panel.host);
         session.view = this;
@@ -124,16 +139,14 @@ final class LookupContent {
     }
 
     private void fetch() {
-        boolean google = GoogleOffline.selected(panel.host);
         TranslationLanguages languages = TranslationLanguages.load(panel.host);
-        if (session.google != google || !session.languages.source.equals(languages.source)
+        if (!session.languages.source.equals(languages.source)
                 || !session.languages.target.equals(languages.target)) {
             session.results.clear();
             session.study = false;
-            session.google = google;
         }
         session.languages = languages;
-        if (google) {
+        if (session.google) {
             session.fetch(null);
             return;
         }
@@ -156,15 +169,15 @@ final class LookupContent {
     private void draw() {
         panel.body.removeAllViews();
         Selection sel = session.selection;
+        panel.text(session.google ? GoogleOffline.NAME : "LLM", 13, true).setTextColor(Panel.TEAL);
         panel.readingBack.setVisibility(session.offset >= 0 && sel.singleWord < 0 ? View.VISIBLE : View.GONE);
         panel.readingBack.setOnClickListener(v -> backToReading());
         if (sel.singleWord < 0 && session.offset < 0) {
             panel.text(session.google ? "原文 · 点词翻译" : "原文 · 点词查义", 13, true).setTextColor(Panel.TEAL);
             TextView sentence = panel.text("", 18, false);
             SpannableString linked = new SpannableString(sel.text);
-            Matcher matches = Selection.WORD.matcher(sel.text);
-            while (matches.find()) {
-                final int start = matches.start();
+            for (int[] word : sel.words) {
+                final int start = word[0];
                 linked.setSpan(new ClickableSpan() {
                     @Override public void onClick(View v) { select(start, false); }
                     @Override public void updateDrawState(TextPaint paint) {
@@ -172,7 +185,7 @@ final class LookupContent {
                         paint.setFakeBoldText(start == session.offset);
                         paint.setUnderlineText(start == session.offset);
                     }
-                }, start, matches.end(), 0);
+                }, start, word[1], 0);
             }
             sentence.setText(linked);
             sentence.setMovementMethod(LinkMovementMethod.getInstance());
@@ -182,7 +195,7 @@ final class LookupContent {
         if (sel.singleWord >= 0 && !session.google)
             panel.text("未获取到原句 · 常见释义", 12, false).setTextColor(0xff596d62);
         if (session.study) panel.text("详细学习", 16, true);
-        String output = session.results.get(session.key());
+        String output = session.results.get(session.resultKey());
         String loading = session.google ? "正在准备 Google 离线翻译…" : "正在查询…";
         panel.text(output != null ? output : session.error != null ? session.error : loading, 16, false);
         if (session.google && output != null) GoogleOffline.showAttribution(panel.body);
@@ -194,24 +207,109 @@ final class LookupContent {
         } else if (!session.google && session.offset >= 0 && output != null) {
             panel.action(actions,session.study ? "简明释义" : "详细学习", v -> select(session.offset, !session.study));
         }
+        if (session.offset >= 0 && output != null) {
+            panel.action(actions, "收藏生词", v -> {
+                Journal.get(panel.host).favorite(sel.wordAt(session.offset), sel.text, session.offset, output,
+                        session.google ? GoogleOffline.NAME : "LLM", session.languages.target);
+                ((android.widget.Button) v).setText("已收藏");
+            });
+        }
+        LinearLayout tools = new LinearLayout(panel.host);
+        panel.body.addView(tools);
+        if (session.offset < 0 || sel.singleWord >= 0) panel.action(tools, "编辑原文", v -> {
+            session.draft = sel.text;
+            drawEditor();
+        });
+        panel.action(tools, session.google ? "用 LLM 重译" : "用 Google 重译", v -> {
+            session.google = !session.google;
+            session.study = false;
+            fetch();
+        });
+        if (session.offset < 0) {
+            LinearLayout neighbors = new LinearLayout(panel.host);
+            if (session.paragraph > 0)
+                panel.action(neighbors, "前一段", v -> openParagraph(session.paragraph - 1));
+            if (session.paragraph + 1 < session.paragraphs.size())
+                panel.action(neighbors, "后一段", v -> openParagraph(session.paragraph + 1));
+            if (neighbors.getChildCount() > 0) panel.body.addView(neighbors);
+        }
         final int position = session.offset < 0 ? session.readingPosition : 0;
         panel.scroll.post(() -> panel.scroll.scrollTo(0, position));
+    }
+
+    private void drawEditor() {
+        panel.body.removeAllViews();
+        panel.readingBack.setVisibility(View.GONE);
+        panel.text("编辑原文", 16, true);
+        EditText editor = new EditText(panel.host);
+        editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        editor.setMinLines(3);
+        editor.setMaxLines(8);
+        editor.setText(session.draft);
+        Session editing = session;
+        editor.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                if (editing.draft != null) editing.draft = s.toString();
+            }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        panel.body.addView(editor);
+        LinearLayout actions = new LinearLayout(panel.host);
+        panel.body.addView(actions);
+        panel.action(actions, "取消", v -> { closeEditor(); draw(); });
+        panel.action(actions, "应用并翻译", v -> {
+            String updated = editor.getText().toString().trim();
+            if (updated.isEmpty() || updated.length() > 6000) {
+                editor.setError("请输入 1 至 6000 个字符");
+                return;
+            }
+            closeEditor();
+            session.paragraphs.set(session.paragraph, updated);
+            openParagraph(session.paragraph);
+        });
+        panel.scroll.post(() -> panel.scroll.scrollTo(0, 0));
+    }
+
+    private void closeEditor() {
+        android.view.inputmethod.InputMethodManager keyboard =
+                panel.host.getSystemService(android.view.inputmethod.InputMethodManager.class);
+        keyboard.hideSoftInputFromWindow(panel.body.getWindowToken(), 0);
+        session.draft = null;
+    }
+
+    private void openParagraph(int position) {
+        session.paragraph = position;
+        session.selection = new Selection(session.paragraphs.get(position));
+        session.offset = session.selection.singleWord;
+        session.study = false;
+        session.readingPosition = 0;
+        session.results.clear();
+        fetch();
     }
 
     void reattach(Session retained) {
         session = retained;
         session.view = this;
-        draw();
+        if (session.draft == null) draw();
+        else drawEditor();
     }
 
     boolean backToReading() {
+        if (session != null && session.draft != null) { closeEditor(); draw(); return true; }
         if (session == null || session.offset < 0 || session.selection.singleWord >= 0) return false;
         select(-1, false);
         return true;
     }
 
     void settingsChanged() {
-        if (session != null) { session.results.clear(); fetch(); }
+        if (session != null) {
+            boolean google = GoogleOffline.selected(panel.host);
+            if (session.google != google) session.study = false;
+            session.google = google;
+            session.results.clear();
+            fetch();
+        }
     }
 
     void detach(boolean cancel) {

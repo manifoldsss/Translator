@@ -2,11 +2,11 @@ package app.wordlens.reader;
 
 import android.graphics.Bitmap;
 import android.graphics.Rect;
+import android.content.Context;
+import com.google.android.gms.common.moduleinstall.ModuleInstall;
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.Text;
-import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,11 +14,39 @@ final class PassageOcr {
     static final int SHORT_LIMIT = 500;
     private static final int MAX_VISIBLE_PARAGRAPH_LINES = 8;
     interface Result {
-        void accept(String text, String error);
+        void accept(Passage passage, String error);
     }
 
-    static void read(Bitmap pixels, int x, int y, String source, int tolerance, Result result) {
-        TextRecognizer recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS);
+    static final class Passage {
+        final List<String> paragraphs;
+        final int index;
+
+        Passage(List<String> paragraphs, int index) {
+            this.paragraphs = paragraphs;
+            this.index = index;
+        }
+    }
+
+    static void read(Context context, Bitmap pixels, int x, int y, String source, int tolerance, Result result) {
+        OcrScripts script = OcrScripts.selected(context);
+        TextRecognizer recognizer = script.recognizer();
+        if (script != OcrScripts.LATIN) {
+            ModuleInstall.getClient(context).areModulesAvailable(recognizer).addOnCompleteListener(task -> {
+                if (task.isSuccessful() && task.getResult().areModulesAvailable()) {
+                    recognize(recognizer, pixels, x, y, source, tolerance, result);
+                } else {
+                    recognizer.close();
+                    pixels.recycle();
+                    result.accept(null, "请在句中词设置中下载" + script.label + "截图识字包。");
+                }
+            });
+            return;
+        }
+        recognize(recognizer, pixels, x, y, source, tolerance, result);
+    }
+
+    private static void recognize(TextRecognizer recognizer, Bitmap pixels, int x, int y,
+                                  String source, int tolerance, Result result) {
         try {
             recognizer.process(InputImage.fromBitmap(pixels, 0)).addOnCompleteListener(task -> {
                 try {
@@ -27,8 +55,8 @@ final class PassageOcr {
                         Text page = task.getResult();
                         Text.TextBlock hit = blockAt(page, x, y, tolerance);
                         // Visible character count cannot tell whether the start of a post is offscreen.
-                        String text = hit == null ? "" : paragraphAt(passageBlocks(page, hit, tolerance), hit, y, source);
-                        result.accept(text.trim(), null);
+                        result.accept(hit == null ? null
+                                : paragraphAt(passageBlocks(page, hit, tolerance), hit, y, source), null);
                     }
                 } finally {
                     recognizer.close();
@@ -38,11 +66,11 @@ final class PassageOcr {
         } catch (RuntimeException e) {
             recognizer.close();
             pixels.recycle();
-            throw e;
+            result.accept(null, "本机文字识别失败，请重试。");
         }
     }
 
-    private static String paragraphAt(List<Text.TextBlock> nearby, Text.TextBlock hit, int y, String source) {
+    private static Passage paragraphAt(List<Text.TextBlock> nearby, Text.TextBlock hit, int y, String source) {
         List<Text.Line> lines = new ArrayList<>();
         int target = 0, distance = Integer.MAX_VALUE;
         int columnRight = 0;
@@ -58,19 +86,33 @@ final class PassageOcr {
                 columnRight = Math.max(columnRight, b.right);
             }
         }
-        if (lines.isEmpty()) return "";
+        if (lines.isEmpty()) return null;
         String original = originalParagraph(source, lines.get(target).getText());
-        if (original != null) return original;
-        int start = target, end = target;
-        while (start > 0 && sameParagraph(lines.get(start - 1), lines.get(start), columnRight)) start--;
-        while (end + 1 < lines.size() && sameParagraph(lines.get(end), lines.get(end + 1), columnRight)) end++;
-        if (end - start + 1 > MAX_VISIBLE_PARAGRAPH_LINES) {
-            start = Math.min(Math.max(start, target - MAX_VISIBLE_PARAGRAPH_LINES / 2),
-                    end - MAX_VISIBLE_PARAGRAPH_LINES + 1);
-            end = start + MAX_VISIBLE_PARAGRAPH_LINES - 1;
+        List<String> paragraphs = new ArrayList<>();
+        int selected = -1;
+        for (int start = 0; start < lines.size();) {
+            int end = start + 1;
+            while (end < lines.size() && sameParagraph(lines.get(end - 1), lines.get(end), columnRight)) end++;
+            boolean tapped = target >= start && target < end;
+            int first = start, last = end;
+            if (end - start > MAX_VISIBLE_PARAGRAPH_LINES) {
+                if (tapped) first = Math.min(Math.max(start, target - MAX_VISIBLE_PARAGRAPH_LINES / 2),
+                        end - MAX_VISIBLE_PARAGRAPH_LINES);
+                last = first + MAX_VISIBLE_PARAGRAPH_LINES;
+            }
+            String text = tapped && original != null ? original : format(lines.subList(first, last));
+            if (!text.isEmpty() && !PassagePicker.isChrome(text) && text.length() <= 6000) {
+                if (tapped) selected = paragraphs.size();
+                paragraphs.add(text);
+            }
+            start = end;
         }
+        return selected < 0 ? null : new Passage(paragraphs, selected);
+    }
+
+    private static String format(List<Text.Line> lines) {
         OcrParagraphs result = new OcrParagraphs();
-        for (Text.Line line : lines.subList(start, end + 1)) {
+        for (Text.Line line : lines) {
             Rect b = line.getBoundingBox();
             String words = line.getText().trim();
             if (!words.isEmpty()) result.append(words, b == null ? 0 : b.top, b == null ? 0 : b.bottom, false);

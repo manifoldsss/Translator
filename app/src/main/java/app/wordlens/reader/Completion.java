@@ -65,7 +65,7 @@ final class Completion {
             payload = "<text>" + selection.text + "</text>";
         } else if (selection.singleWord < 0) {
             instructions = BASE + CONTEXT_LEAD + (study ? STUDY : BRIEF_CONTEXT);
-            payload = "<text>" + markWord(selection.text, offset) + "</text>";
+            payload = "<text>" + markWord(selection, offset) + "</text>";
         } else {
             instructions = BASE + WORD_LEAD + (study ? STUDY : BRIEF_WORD);
             payload = "<text>" + selection.wordAt(offset) + "</text>";
@@ -135,11 +135,11 @@ final class Completion {
     }
 
     /** 把目标词用 ⟦ ⟧ 包起来，比传 UTF-16 偏移更可靠：模型不需要数字符。 */
-    private static String markWord(String text, int offset) {
-        java.util.regex.Matcher m = Selection.WORD.matcher(text);
-        if (m.find(offset) && m.start() == offset)
-            return text.substring(0, offset) + "⟦" + m.group() + "⟧" + text.substring(m.end());
-        return text;
+    private static String markWord(Selection selection, int offset) {
+        String word = selection.wordAt(offset);
+        if (word.isEmpty()) return selection.text;
+        return selection.text.substring(0, offset) + "⟦" + word + "⟧"
+                + selection.text.substring(offset + word.length());
     }
 
     static final class ServiceError extends IOException {

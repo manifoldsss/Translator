@@ -13,6 +13,7 @@
             </intent-filter>
         </activity>
         <activity android:name=".HistoryActivity" android:exported="false"/>
+        <activity android:name=".FavoritesActivity" android:exported="false"/>
         <service android:name=".BubbleService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="User-enabled movable dictionary shortcut visible over the current reading app"/>
