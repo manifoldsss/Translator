@@ -1,5 +1,6 @@
 package app.wordlens.reader;
 
+import android.animation.ValueAnimator;
 import android.app.*;
 import android.content.*;
 import android.content.res.Configuration;
@@ -12,6 +13,7 @@ import android.os.IBinder;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.*;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -21,6 +23,7 @@ public final class BubbleService extends Service {
     private WindowManager windows;
     private WindowManager.LayoutParams position;
     private TextView ball;
+    private ValueAnimator snapAnimation;
     private static final String STOP = "stop";
     /** 闲置时半透明，按住时恢复不透明。 */
     private static final float IDLE_ALPHA = 0.42f;
@@ -62,7 +65,7 @@ public final class BubbleService extends Service {
             ball.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             ball.setGravity(Gravity.CENTER);
             ball.setTextColor(0xffffffff);
-            ball.setContentDescription("翻译，拖动可移动");
+            ball.setContentDescription("翻译，拖动后自动贴边");
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
             bg.setColor(Panel.TEAL);
@@ -88,6 +91,7 @@ public final class BubbleService extends Service {
                 public boolean onTouch(View v, MotionEvent e) {
                     switch (e.getActionMasked()) {
                         case MotionEvent.ACTION_DOWN:
+                            cancelSnap();
                             downX=e.getRawX(); downY=e.getRawY(); x=position.x; y=position.y;
                             dragged=false; v.setAlpha(1f); return true;
                         case MotionEvent.ACTION_MOVE:
@@ -99,10 +103,12 @@ public final class BubbleService extends Service {
                             return true;
                         case MotionEvent.ACTION_UP:
                             v.setAlpha(IDLE_ALPHA);
+                            if (dragged || (position.x != 0 && position.x != maxX())) snapToEdge();
                             if (!dragged) v.performClick();
-                            else getSharedPreferences("bubble", MODE_PRIVATE).edit()
-                                .putFloat("x", position.x/(float)Math.max(1,maxX()))
-                                .putFloat("y", position.y/(float)Math.max(1,maxY())).apply();
+                            return true;
+                        case MotionEvent.ACTION_CANCEL:
+                            v.setAlpha(IDLE_ALPHA);
+                            snapToEdge();
                             return true;
                         default: return true;
                     }
@@ -126,17 +132,50 @@ public final class BubbleService extends Service {
     private DisplayMetrics metrics() { return getResources().getDisplayMetrics(); }
     private int maxX() { return Math.max(0, metrics().widthPixels-position.width); }
     private int maxY() { return Math.max(0, metrics().heightPixels-position.height); }
+
+    private void snapToEdge() {
+        cancelSnap();
+        int right = maxX();
+        boolean dockRight = position.x >= right / 2f;
+        int edge = dockRight ? right : 0;
+        getSharedPreferences("bubble", MODE_PRIVATE).edit()
+                .putFloat("x", dockRight ? 1f : 0f)
+                .putFloat("y", position.y / (float) Math.max(1, maxY()))
+                .apply();
+        if (position.x == edge) return;
+        snapAnimation = ValueAnimator.ofInt(position.x, edge);
+        snapAnimation.setDuration(220);
+        snapAnimation.setInterpolator(new DecelerateInterpolator());
+        snapAnimation.addUpdateListener(animation -> {
+            if (!ball.isAttachedToWindow()) return;
+            position.x = (int) animation.getAnimatedValue();
+            windows.updateViewLayout(ball, position);
+        });
+        snapAnimation.start();
+    }
+
+    private void cancelSnap() {
+        if (snapAnimation == null) return;
+        snapAnimation.cancel();
+        snapAnimation = null;
+    }
+
     private void restorePosition() {
         SharedPreferences p=getSharedPreferences("bubble", MODE_PRIVATE);
-        position.x = Math.round(p.getFloat("x", .98f) * maxX());
-        position.y = Math.round(p.getFloat("y", .4f) * maxY());
+        position.x = p.getFloat("x", 1f) >= .5f ? maxX() : 0;
+        position.y = clamp(Math.round(p.getFloat("y", .4f) * maxY()), maxY());
     }
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        if (active == this) { restorePosition(); windows.updateViewLayout(ball, position); }
+        if (active == this) {
+            cancelSnap();
+            restorePosition();
+            windows.updateViewLayout(ball, position);
+        }
     }
     @Override public void onDestroy() {
         active = null;
+        cancelSnap();
         if (ball != null && ball.isAttachedToWindow()) windows.removeViewImmediate(ball);
         stopForeground(true);
         signal();
