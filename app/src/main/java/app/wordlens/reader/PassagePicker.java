@@ -13,6 +13,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -90,6 +91,7 @@ public final class PassagePicker extends AccessibilityService {
         layer.setContentDescription("点一下要翻译的正文");
         layer.setBackgroundColor(android.graphics.Color.TRANSPARENT);
         layer.setFocusableInTouchMode(true);
+        int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
         layer.setOnKeyListener((v, key, event) -> {
             if (key != KeyEvent.KEYCODE_BACK && key != KeyEvent.KEYCODE_ESCAPE) return false;
             if (event.getAction() == KeyEvent.ACTION_UP) dismiss();
@@ -105,10 +107,14 @@ public final class PassagePicker extends AccessibilityService {
                         downX = event.getRawX(); downY = event.getRawY(); moved = false;
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        if (Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > dp(8)) moved = true;
+                        if (Math.hypot(event.getRawX() - downX, event.getRawY() - downY) > touchSlop) moved = true;
+                        return true;
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        moved = true;
                         return true;
                     case MotionEvent.ACTION_UP:
-                        if (!moved) pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
+                        if (!moved && Math.hypot(event.getRawX() - downX, event.getRawY() - downY) <= touchSlop)
+                            pick(Math.round(event.getRawX()), Math.round(event.getRawY()));
                         return true;
                     default:
                         return true;
@@ -124,7 +130,7 @@ public final class PassagePicker extends AccessibilityService {
         bar.setBackground(surface);
         bar.setElevation(dp(6));
         hint = new TextView(this);
-        hint.setText("点正文翻译 · 两侧滑动");
+        hint.setText("中间点选\n两侧滑动");
         // 只有用户主动长按时才记录一次结构诊断（不含正文）
         hint.setOnLongClickListener(v -> {
             diagnosticTap = true;
@@ -145,8 +151,11 @@ public final class PassagePicker extends AccessibilityService {
         location.leftMargin = location.rightMargin = dp(10);
         location.topMargin = dp(8);
         layer.addView(bar, location);
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        // Touches outside the picker go directly to the underlying app, including flings.
+        int scrollMargin = Math.min(dp(88), screenWidth / 5);
         WindowManager.LayoutParams layout = new WindowManager.LayoutParams(
-                Math.max(dp(160), getResources().getDisplayMetrics().widthPixels - dp(72)), -1,
+                screenWidth - 2 * scrollMargin, -1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL, PixelFormat.TRANSLUCENT);
         layout.gravity = Gravity.CENTER_HORIZONTAL | Gravity.TOP;
         layout.setTitle("句中词 · 点选正文");
