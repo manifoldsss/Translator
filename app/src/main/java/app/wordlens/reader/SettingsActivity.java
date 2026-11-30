@@ -216,8 +216,8 @@ public final class SettingsActivity extends Activity {
             message.setText(getString(R.string.pack_running, name));
             progress.setVisibility(android.view.View.VISIBLE);
             download.setEnabled(false);
-            GoogleOffline.download(language).addOnCompleteListener(this, task -> {
-                if (!dialog.isShowing()) return;
+            GoogleOffline.download(language).addOnCompleteListener(task -> {
+                if (isFinishing() || isDestroyed() || !dialog.isShowing()) return;
                 progress.setVisibility(android.view.View.GONE);
                 if (task.isSuccessful()) {
                     message.setText(getString(R.string.pack_ready, name));

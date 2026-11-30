@@ -56,7 +56,8 @@ final class Completion {
         if (active != null) active.disconnect();
     }
 
-    String run(android.content.Context context, Account account, Selection selection, int offset, boolean study, String source, String target)
+    String run(android.content.Context context, Account account, Selection selection, int offset, boolean study,
+               String source, String target, boolean retryAfterTruncation)
             throws Exception {
         String instructions;
         String payload;
@@ -80,6 +81,7 @@ final class Completion {
         int budget = offset < 0
                 ? Math.min(4000, Math.max(800, selection.text.length() / 2))
                 : (study ? 900 : 500);
+        if (retryAfterTruncation) budget *= 2;
         JSONObject request = new JSONObject()
                 .put("model", account.model)
                 .put("messages", messages)
@@ -122,8 +124,10 @@ final class Completion {
                     inputTokens = usage.optLong("prompt_tokens", -1);
                     outputTokens = usage.optLong("completion_tokens", -1);
                 }
-                JSONObject first = response.getJSONArray("choices").getJSONObject(0).getJSONObject("message");
-                Object content = first.opt("content");
+                JSONObject choice = response.getJSONArray("choices").getJSONObject(0);
+                if ("length".equals(choice.optString("finish_reason")))
+                    throw new TruncatedResponse(context.getString(R.string.truncated_translation));
+                Object content = choice.getJSONObject("message").opt("content");
                 if (!(content instanceof String) || ((String) content).trim().isEmpty())
                     throw new ServiceError(context.getString(R.string.empty_model));
                 return ((String) content).trim();
@@ -144,5 +148,9 @@ final class Completion {
 
     static final class ServiceError extends IOException {
         ServiceError(String message) { super(message); }
+    }
+
+    static final class TruncatedResponse extends IOException {
+        TruncatedResponse(String message) { super(message); }
     }
 }

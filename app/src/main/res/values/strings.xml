@@ -174,4 +174,11 @@
     <string name="app_language">"App language"</string>
     <string name="follow_system">"Follow system"</string>
     <string name="english">"English"</string>
+    <string name="truncated_translation">The model reached its output limit. Tap Retry for a larger limit, or select less text.</string>
+    <string name="confirm_llm">Translate this text with your configured LLM provider?</string>
+    <string name="confirm_offline">Translate this text with Google offline?</string>
+    <string name="clear_history">Clear lookup history</string>
+    <string name="clear_history_message">Delete all saved lookups and their cached translations? Saved words and usage totals are kept.</string>
+    <string name="delete_history_record">Delete lookup?</string>
+    <string name="delete_history_record_message">Remove this lookup and its cached translation.</string>
 </resources>

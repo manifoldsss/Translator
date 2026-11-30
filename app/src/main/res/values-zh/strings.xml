@@ -174,4 +174,11 @@
     <string name="app_language">"应用语言"</string>
     <string name="follow_system">"跟随系统"</string>
     <string name="english">"English"</string>
+    <string name="truncated_translation">模型达到了输出上限。可以点「重试」以提高上限，或选择更短的文字。</string>
+    <string name="confirm_llm">将以下文字发送给你配置的 LLM 服务翻译？</string>
+    <string name="confirm_offline">使用 Google 离线翻译以下文字？</string>
+    <string name="clear_history">清空查询历史</string>
+    <string name="clear_history_message">删除全部查询记录和对应缓存？生词收藏和累计用量会保留。</string>
+    <string name="delete_history_record">删除这条查询？</string>
+    <string name="delete_history_record_message">这条查询记录及其缓存译文将被删除。</string>
 </resources>

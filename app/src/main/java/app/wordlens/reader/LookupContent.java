@@ -34,6 +34,8 @@ final class LookupContent {
         LookupContent view;
         Object pending;
         boolean google;
+        boolean awaitingConfirmation;
+        boolean retryAfterTruncation;
         TranslationLanguages languages;
         String error;
         int offset;
@@ -50,7 +52,7 @@ final class LookupContent {
         }
 
         // 末尾带提示词版本：改 prompt 后旧的缓存结果自动失效
-        String key() { return offset + "/" + (study ? "study" : "brief") + "/v4"; }
+        String key() { return offset + "/" + (study ? "study" : "brief") + (google ? "/v4" : "/v5"); }
         String resultKey() { return (google ? "google/" : "llm/") + key(); }
 
         void cancel() {
@@ -66,6 +68,7 @@ final class LookupContent {
             int start = offset;
             Selection selection = this.selection;
             boolean detailed = study;
+            boolean retryLonger = retryAfterTruncation;
             TranslationLanguages languagePair = languages;
             Completion request = google ? null : new Completion();
             Object job = google ? new Object() : request;
@@ -77,6 +80,7 @@ final class LookupContent {
             android.content.Context context = view.panel.host;
             new Thread(() -> {
                 String answer = null, problem = null;
+                boolean truncated = false;
                 try {
                     String source = languagePair.identifySource(context, selection.text);
                     String target = languagePair.target;
@@ -85,7 +89,7 @@ final class LookupContent {
                     if (answer == null) {
                         answer = request == null
                                 ? GoogleOffline.translate(context, start < 0 ? selection.text : selection.wordAt(start), source, target)
-                                : request.run(context, account, selection, start, detailed, source, target);
+                                : request.run(context, account, selection, start, detailed, source, target, retryLonger);
                         if (answer == null || answer.trim().isEmpty()) {
                             answer = null;
                             problem = context.getString(R.string.empty_result);
@@ -94,6 +98,12 @@ final class LookupContent {
                         }
                     }
                 }
+                catch (Completion.TruncatedResponse e) {
+                    truncated = true;
+                    problem = e.getMessage();
+                    try { journal.recordUsage(base, model, request); }
+                    catch (android.database.SQLException ignored) { }
+                }
                 catch (Completion.ServiceError e) { problem = e.getMessage(); }
                 catch (org.json.JSONException e) { problem = context.getString(R.string.incompatible_response); }
                 catch (Exception e) {
@@ -101,11 +111,13 @@ final class LookupContent {
                             : context.getString(R.string.network_failed);
                 }
                 final String value = answer, failure = problem;
+                final boolean wasTruncated = truncated;
                 main.post(() -> {
                     if (pending != job) return;
                     pending = null;
                     if (value != null) results.put(resultKey, value);
                     error = failure;
+                    retryAfterTruncation = wasTruncated;
                     if (view != null && draft == null) view.draw();
                 });
             }, "wordlens-translation").start();
@@ -122,7 +134,16 @@ final class LookupContent {
         begin(Collections.singletonList(text), 0, interrupted);
     }
 
+    void beginExternal(CharSequence selected) {
+        String text = selected == null ? "" : selected.toString().trim();
+        begin(Collections.singletonList(text), 0, false, true);
+    }
+
     void begin(List<String> paragraphs, int position, boolean interrupted) {
+        begin(paragraphs, position, interrupted, false);
+    }
+
+    private void begin(List<String> paragraphs, int position, boolean interrupted, boolean confirm) {
         String text = paragraphs.get(position);
         if (text.isEmpty() || text.length() > 6000) {
             showMessage(text.isEmpty() ? panel.host.getString(R.string.select_text_first) : panel.host.getString(R.string.selection_long));
@@ -132,7 +153,9 @@ final class LookupContent {
         session.google = GoogleOffline.selected(panel.host);
         session.languages = TranslationLanguages.load(panel.host);
         session.view = this;
-        if (!interrupted) fetch();
+        session.awaitingConfirmation = confirm;
+        if (confirm) draw();
+        else if (!interrupted) fetch();
         else {
             session.error = panel.host.getString(R.string.interrupted);
             draw();
@@ -140,6 +163,7 @@ final class LookupContent {
     }
 
     private void fetch() {
+        if (session.awaitingConfirmation) return;
         TranslationLanguages languages = TranslationLanguages.load(panel.host);
         if (!session.languages.source.equals(languages.source)
                 || !session.languages.target.equals(languages.target)) {
@@ -164,6 +188,7 @@ final class LookupContent {
         if (session.offset < 0 && offset >= 0) session.readingPosition = panel.scroll.getScrollY();
         session.offset = offset;
         session.study = study;
+        session.retryAfterTruncation = false;
         fetch();
     }
 
@@ -171,6 +196,16 @@ final class LookupContent {
         panel.body.removeAllViews();
         Selection sel = session.selection;
         panel.engineLabel.setText(session.google ? panel.host.getString(R.string.google_offline) : "LLM");
+        if (session.awaitingConfirmation) {
+            panel.readingBack.setVisibility(View.GONE);
+            panel.text(panel.host.getString(session.google ? R.string.confirm_offline : R.string.confirm_llm), 14, true);
+            panel.action(panel.host.getString(R.string.translate), v -> {
+                session.awaitingConfirmation = false;
+                fetch();
+            });
+            panel.text(sel.text, 18, false);
+            return;
+        }
         panel.readingBack.setVisibility(session.offset >= 0 && sel.singleWord < 0 ? View.VISIBLE : View.GONE);
         panel.readingBack.setOnClickListener(v -> backToReading());
         if (sel.singleWord < 0 && session.offset < 0) {
@@ -228,6 +263,7 @@ final class LookupContent {
         panel.action(tools, session.google ? panel.host.getString(R.string.use_llm) : panel.host.getString(R.string.use_google), v -> {
             session.google = !session.google;
             session.study = false;
+            session.retryAfterTruncation = false;
             fetch();
         });
         if (session.offset < 0) {
@@ -289,6 +325,7 @@ final class LookupContent {
         session.offset = session.selection.singleWord;
         session.study = false;
         session.readingPosition = 0;
+        session.retryAfterTruncation = false;
         session.results.clear();
         fetch();
     }

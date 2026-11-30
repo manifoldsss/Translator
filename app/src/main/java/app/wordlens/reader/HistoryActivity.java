@@ -61,6 +61,9 @@ public final class HistoryActivity extends Activity {
 
         panel.text(getString(R.string.recent_queries),22,true);
         try (Cursor c=db.getReadableDatabase().rawQuery("SELECT source,mode,model,at,id FROM history ORDER BY id DESC",null)) {
+            if (c.getCount() > 0) {
+                panel.action(getString(R.string.clear_history), v -> confirmHistoryDeletion(db, null));
+            }
             while(c.moveToNext()) {
                 String source=c.getString(0), mode=c.getString(1);
                 int offset=Integer.parseInt(mode.substring(0,mode.indexOf('/')));
@@ -71,6 +74,18 @@ public final class HistoryActivity extends Activity {
                         DateFormat.getDateTimeInstance(DateFormat.SHORT,DateFormat.SHORT).format(new Date(c.getLong(3))),v->showRecord(id));
             }
         }
+    }
+
+    private void confirmHistoryDeletion(Journal journal, Long id) {
+        new AlertDialog.Builder(this)
+                .setTitle(id == null ? R.string.clear_history : R.string.delete_history_record)
+                .setMessage(id == null ? R.string.clear_history_message : R.string.delete_history_record_message)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.delete, (dialog, which) -> {
+                    if (id == null) journal.clearHistory();
+                    else journal.removeHistory(id);
+                    render();
+                }).show();
     }
 
     private BigDecimal[] rateFor(String key) {
@@ -131,7 +146,9 @@ public final class HistoryActivity extends Activity {
         try(Cursor c=Journal.get(this).getReadableDatabase().rawQuery("SELECT source,answer,base FROM history WHERE id=?",new String[]{Long.toString(id)})) {
             if (!c.moveToFirst()) { render(); return; }
             AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(getString(R.string.query_record))
-                    .setMessage(c.getString(0)+"\n\n"+c.getString(1)).setPositiveButton(getString(R.string.close), null);
+                    .setMessage(c.getString(0)+"\n\n"+c.getString(1))
+                    .setNegativeButton(R.string.delete, (d, which) -> confirmHistoryDeletion(Journal.get(this), id))
+                    .setPositiveButton(getString(R.string.close), null);
             String base = c.getString(2);
             if (GoogleOffline.CACHE_ID.equals(base) || "mlkit:en-zh".equals(base)) {
                 LinearLayout attribution = new LinearLayout(this);

@@ -33,7 +33,7 @@ public class LookupActivity extends Activity {
             showMessage(getString(R.string.shared_no_text));
             return;
         }
-        begin(selected, state != null);
+        content.beginExternal(selected);
     }
 
     final void showMessage(String message) { content.showMessage(message); }
