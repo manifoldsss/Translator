@@ -28,9 +28,6 @@
         <activity android:name=".ClipboardLookupActivity" android:exported="false"
             android:taskAffinity="app.wordlens.reader.clipboard" android:excludeFromRecents="true"
             android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"/>
-        <activity android:name=".PassageResultActivity" android:exported="false"
-            android:taskAffinity="app.wordlens.reader.passage" android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar"/>
         <activity android:name=".LookupActivity" android:label="@string/translate" android:exported="true"
             android:excludeFromRecents="true" android:theme="@android:style/Theme.Material.Light.Dialog.NoActionBar">
             <intent-filter>

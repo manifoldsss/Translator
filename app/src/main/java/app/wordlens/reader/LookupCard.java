@@ -19,8 +19,6 @@ final class LookupCard {
     private final LinearLayout card;
     private final int safeHeight, edge, width;
     private int bottomGap;
-    private final boolean frostedNavigation;
-    private int navigationHeight;
     private int preferredHeight;
     private final SharedPreferences placement;
 
@@ -32,13 +30,12 @@ final class LookupCard {
     LookupCard(Context host, Window window, Runnable closeCard) {
         this.host = host;
         this.window = window;
-        frostedNavigation = Build.VERSION.SDK_INT >= 31 && host instanceof PassageResultActivity;
         edge = dp(8);
         bottomGap = edge;
         Rect safe = availableBounds();
         safeHeight = safe.height();
         placement = host.getSharedPreferences("lookup_position", Context.MODE_PRIVATE);
-        width = Math.max(1, safe.width() - (frostedNavigation ? 0 : 2 * edge));
+        width = Math.max(1, safe.width() - 2 * edge);
         preferredHeight = Math.min(dp(placement.getInt("heightDp", 0)), maxHeight());
 
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -47,10 +44,7 @@ final class LookupCard {
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable surface = new GradientDrawable();
         surface.setColor(0xfffffdf7);
-        int corner = dp(18);
-        if (frostedNavigation) {
-            surface.setCornerRadii(new float[]{corner, corner, corner, corner, 0, 0, 0, 0});
-        } else surface.setCornerRadius(corner);
+        surface.setCornerRadius(dp(18));
         surface.setStroke(dp(1), 0xffb9d1c6);
         card.setBackground(surface);
         card.setClipToOutline(true);
@@ -135,42 +129,13 @@ final class LookupCard {
         panel.readingBack = back;
         panel.engineLabel = engine;
         card.addView(scroll);
-        if (frostedNavigation) addFrostedNavigation();
-        else window.setContentView(card);
+        window.setContentView(card);
         if (Build.VERSION.SDK_INT >= 30
                 && window.getAttributes().type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
             // Some devices lay out accessibility overlays against the full display frame.
             card.getViewTreeObserver().addOnGlobalLayoutListener(this::keepOverlayAboveNavigation);
         }
         align();
-    }
-
-    private void addFrostedNavigation() {
-        WindowInsets insets = window.getWindowManager().getCurrentWindowMetrics().getWindowInsets();
-        navigationHeight = insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
-        bottomGap = 0;
-        LinearLayout root = new LinearLayout(host);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.addView(card, new LinearLayout.LayoutParams(-1, -2, 1));
-        View footer = new View(host);
-        root.addView(footer, new LinearLayout.LayoutParams(-1, navigationHeight));
-        window.setContentView(root);
-        window.setBackgroundDrawable(new ColorDrawable(0x01ffffff));
-        window.setBackgroundBlurRadius(dp(30));
-        window.setNavigationBarContrastEnforced(false);
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        root.setOnApplyWindowInsetsListener((view, update) -> {
-            int height = update.isVisible(WindowInsets.Type.ime()) ? 0
-                    : update.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()).bottom;
-            if (height != navigationHeight) {
-                navigationHeight = height;
-                ViewGroup.LayoutParams params = footer.getLayoutParams();
-                params.height = height;
-                footer.setLayoutParams(params);
-                align();
-            }
-            return update;
-        });
     }
 
     private void keepOverlayAboveNavigation() {
@@ -217,19 +182,13 @@ final class LookupCard {
         boolean fitChanged = false;
         if (Build.VERSION.SDK_INT >= 30) {
             int types = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-            int sides = frostedNavigation
-                    ? WindowInsets.Side.LEFT | WindowInsets.Side.TOP | WindowInsets.Side.RIGHT
-                    : WindowInsets.Side.all();
-            fitChanged = params.getFitInsetsTypes() != types || params.getFitInsetsSides() != sides
-                    || !params.isFitInsetsIgnoringVisibility();
+            fitChanged = params.getFitInsetsTypes() != types || !params.isFitInsetsIgnoringVisibility();
             if (fitChanged) {
                 params.setFitInsetsTypes(types);
-                params.setFitInsetsSides(sides);
                 params.setFitInsetsIgnoringVisibility(true);
             }
         }
-        int targetHeight = preferredHeight > 0 ? preferredHeight + navigationHeight
-                : WindowManager.LayoutParams.WRAP_CONTENT;
+        int targetHeight = preferredHeight > 0 ? preferredHeight : WindowManager.LayoutParams.WRAP_CONTENT;
         int gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         if (!fitChanged && params.width == width && params.height == targetHeight
                 && params.gravity == gravity && params.x == 0 && params.y == bottomGap) return;

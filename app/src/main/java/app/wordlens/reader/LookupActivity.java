@@ -23,10 +23,6 @@ public class LookupActivity extends Activity {
             else showMessage(getString(R.string.clipboard_reopen));
             return;
         }
-        loadPassage(content, state != null);
-    }
-
-    void loadPassage(LookupContent content, boolean interrupted) {
         boolean shared = Intent.ACTION_SEND.equals(getIntent().getAction());
         CharSequence selected = getIntent().getCharSequenceExtra(
                 shared ? Intent.EXTRA_TEXT : Intent.EXTRA_PROCESS_TEXT);
@@ -37,7 +33,7 @@ public class LookupActivity extends Activity {
             showMessage(getString(R.string.shared_no_text));
             return;
         }
-        begin(selected, interrupted);
+        begin(selected, state != null);
     }
 
     final void showMessage(String message) { content.showMessage(message); }

@@ -374,15 +374,6 @@ public final class PassagePicker extends AccessibilityService {
     }
 
     private void showResult(List<String> paragraphs, int index) {
-        if (Build.VERSION.SDK_INT >= 31 && getSystemService(WindowManager.class).isCrossWindowBlurEnabled()) {
-            try {
-                startActivity(PassageResultActivity.intent(this, paragraphs, index));
-                dismiss();
-                return;
-            } catch (android.content.ActivityNotFoundException | SecurityException ignored) {
-                // Use the in-place card when the device blocks the activity launch.
-            }
-        }
         Dialog dialog = new Dialog(AppLanguage.context(this), android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         android.view.Window window = dialog.getWindow();
         window.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
