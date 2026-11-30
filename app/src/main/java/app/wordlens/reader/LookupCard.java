@@ -208,9 +208,12 @@ final class LookupCard {
         boolean fitChanged = false;
         if (Build.VERSION.SDK_INT >= 30) {
             int types = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
-            fitChanged = params.getFitInsetsTypes() != types || params.isFitInsetsIgnoringVisibility();
+            int sides = WindowInsets.Side.LEFT | WindowInsets.Side.TOP | WindowInsets.Side.RIGHT;
+            fitChanged = params.getFitInsetsTypes() != types || params.getFitInsetsSides() != sides
+                    || params.isFitInsetsIgnoringVisibility();
             if (fitChanged) {
                 params.setFitInsetsTypes(types);
+                params.setFitInsetsSides(sides);
                 params.setFitInsetsIgnoringVisibility(false);
             }
         }
