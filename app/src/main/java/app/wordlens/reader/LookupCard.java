@@ -14,11 +14,13 @@ import android.widget.*;
 /** 固定在屏幕底部、只能上下调高度的小卡片。 */
 final class LookupCard {
     private static final int SURFACE_COLOR = 0xfffffdf7;
+    // This gray provides at least 4.5:1 contrast with both black and white nav icons.
+    private static final int NAVIGATION_COLOR = 0xff757575;
     final Panel panel;
     private final Context host;
     private final Window window;
     private final LinearLayout card;
-    private final int safeHeight, edge, width, windowWidth, navigationHeight;
+    private final int safeHeight, edge, width, navigationHeight;
     private int footerHeight;
     private int preferredHeight;
     private final SharedPreferences placement;
@@ -34,11 +36,10 @@ final class LookupCard {
         edge = dp(8);
         Rect safe = availableBounds();
         safeHeight = safe.height();
-        windowWidth = safe.width();
         navigationHeight = bottomNavigationHeight();
-        footerHeight = edge + navigationHeight;
+        footerHeight = navigationHeight;
         placement = host.getSharedPreferences("lookup_position", Context.MODE_PRIVATE);
-        width = Math.max(1, safe.width() - 2 * edge);
+        width = Math.max(1, safe.width());
         preferredHeight = Math.min(dp(placement.getInt("heightDp", 0)), maxHeight());
 
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -47,8 +48,8 @@ final class LookupCard {
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable surface = new GradientDrawable();
         surface.setColor(SURFACE_COLOR);
-        surface.setCornerRadius(dp(18));
-        surface.setStroke(dp(1), 0xffb9d1c6);
+        int corner = dp(18);
+        surface.setCornerRadii(new float[]{corner, corner, corner, corner, 0, 0, 0, 0});
         card.setBackground(surface);
         card.setClipToOutline(true);
         window.setElevation(dp(8));
@@ -134,18 +135,16 @@ final class LookupCard {
         card.addView(scroll);
         LinearLayout root = new LinearLayout(host);
         root.setOrientation(LinearLayout.VERTICAL);
-        LinearLayout.LayoutParams cardLayout = new LinearLayout.LayoutParams(width, -2);
-        cardLayout.gravity = Gravity.CENTER_HORIZONTAL;
-        root.addView(card, cardLayout);
+        root.addView(card, new LinearLayout.LayoutParams(-1, -2));
         View footer = new View(host);
-        footer.setBackgroundColor(SURFACE_COLOR);
+        footer.setBackgroundColor(NAVIGATION_COLOR);
         footer.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         root.addView(footer, new LinearLayout.LayoutParams(-1, footerHeight));
         window.setContentView(root);
         if (Build.VERSION.SDK_INT >= 30) {
             window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             root.setOnApplyWindowInsetsListener((view, insets) -> {
-                int height = edge + (insets.isVisible(WindowInsets.Type.ime()) ? 0 : navigationHeight);
+                int height = insets.isVisible(WindowInsets.Type.ime()) ? 0 : navigationHeight;
                 if (height != footerHeight) {
                     footerHeight = height;
                     ViewGroup.LayoutParams layout = footer.getLayoutParams();
@@ -161,11 +160,11 @@ final class LookupCard {
                     WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
         } else {
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            window.setNavigationBarColor(SURFACE_COLOR);
+            window.setNavigationBarColor(NAVIGATION_COLOR);
             if (Build.VERSION.SDK_INT >= 26) {
                 View decor = window.getDecorView();
                 decor.setSystemUiVisibility(decor.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-            } else window.setNavigationBarColor(0xff172e31);
+            }
         }
         align();
     }
@@ -220,10 +219,10 @@ final class LookupCard {
         }
         int targetHeight = preferredHeight > 0 ? preferredHeight + footerHeight : WindowManager.LayoutParams.WRAP_CONTENT;
         int gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
-        if (!fitChanged && params.width == windowWidth && params.height == targetHeight
+        if (!fitChanged && params.width == width && params.height == targetHeight
                 && params.gravity == gravity && params.x == 0 && params.y == 0) return;
         params.gravity = gravity;
-        params.width = windowWidth;
+        params.width = width;
         params.height = targetHeight;
         params.x = 0;
         params.y = 0;
