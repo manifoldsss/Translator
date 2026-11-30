@@ -200,6 +200,13 @@ public final class PassagePicker extends AccessibilityService {
                 } else {
                     android.util.Log.d(TAG, "tap " + x + "," + y + " pkg=" + root.getPackageName());
                     traceNode(root, x, y, 0, new int[]{128});
+                    AccessibilityWindowInfo window = root.getWindow();
+                    if (window != null) {
+                        Rect bounds = new Rect();
+                        window.getBoundsInScreen(bounds);
+                        Rect crop = ocrCrop(root, bounds, x, y);
+                        android.util.Log.d(TAG, "OCR crop=" + crop + " window=" + bounds);
+                    }
                     retryHint("已记录本次点击的结构。再点正文可翻译。");
                 }
                 return;
@@ -237,10 +244,9 @@ public final class PassagePicker extends AccessibilityService {
         AccessibilityWindowInfo window = root.getWindow();
         Rect bounds = new Rect();
         window.getBoundsInScreen(bounds);
-        Rect crop = new Rect(bounds);
-        hitBounds(root, x, y, crop, 0);
-        if (crop.isEmpty() || !crop.intersect(bounds) || overlapsProtected(root, crop, 0)) {
-            pickFailed("此区域无法截图，请点正文或使用剪贴板。");
+        Rect crop = ocrCrop(root, bounds, x, y);
+        if (crop == null) {
+            pickFailed("此点附近没有可安全识别的区域，请换一行。");
             return;
         }
         FrameLayout session = overlay;
@@ -302,6 +308,23 @@ public final class PassagePicker extends AccessibilityService {
         else showResult(text);
     }
 
+    private Rect ocrCrop(AccessibilityNodeInfo root, Rect window, int x, int y) {
+        Rect crop = new Rect(window);
+        hitBounds(root, x, y, crop, 0);
+        // A span, link or inline control can have much smaller bounds than its text lines.
+        if (crop.height() < dp(112)) {
+            crop.top = Math.min(crop.top, y - dp(56));
+            crop.bottom = Math.max(crop.bottom, y + dp(56));
+        }
+        if (crop.width() < dp(112)) {
+            crop.left = Math.min(crop.left, x - dp(56));
+            crop.right = Math.max(crop.right, x + dp(56));
+        }
+        if (!crop.intersect(window) || !crop.contains(x, y)
+                || !excludeProtected(root, crop, x, y, 0)) return null;
+        return crop;
+    }
+
     private void hitBounds(AccessibilityNodeInfo node, int x, int y, Rect best, int depth) {
         if (node == null || depth > 64 || isProtected(node)) return;
         Rect bounds = new Rect();
@@ -311,15 +334,25 @@ public final class PassagePicker extends AccessibilityService {
         for (int i = 0; i < node.getChildCount(); i++) hitBounds(node.getChild(i), x, y, best, depth + 1);
     }
 
-    private boolean overlapsProtected(AccessibilityNodeInfo node, Rect crop, int depth) {
-        if (node == null) return false;
+    private boolean excludeProtected(AccessibilityNodeInfo node, Rect crop, int x, int y, int depth) {
+        if (node == null) return true;
         Rect bounds = new Rect();
         node.getBoundsInScreen(bounds);
-        if (!bounds.isEmpty() && !Rect.intersects(crop, bounds)) return false;
-        if (isProtected(node) || depth > 64) return true;
-        for (int i = 0; i < node.getChildCount(); i++)
-            if (overlapsProtected(node.getChild(i), crop, depth + 1)) return true;
-        return false;
+        if (!bounds.isEmpty() && !Rect.intersects(crop, bounds)) return true;
+        if (depth > 64) return false;
+        if (isProtected(node)) {
+            if (bounds.isEmpty() || bounds.contains(x, y)) return false;
+            // Keep only the side of the protected rectangle that contains the tap.
+            if (y < bounds.top) crop.bottom = bounds.top;
+            else if (y >= bounds.bottom) crop.top = bounds.bottom;
+            else if (x < bounds.left) crop.right = bounds.left;
+            else crop.left = bounds.right;
+            return crop.contains(x, y);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            if (!excludeProtected(node.getChild(i), crop, x, y, depth + 1)) return false;
+        }
+        return true;
     }
 
     private void pickFailed(String message) {
