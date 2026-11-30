@@ -1,7 +1,6 @@
 package app.wordlens.reader;
 
 import android.accessibilityservice.AccessibilityService;
-import android.app.Dialog;
 import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -30,7 +29,6 @@ public final class PassagePicker extends AccessibilityService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout overlay;
     private TextView hint;
-    private Dialog resultCard;
     private boolean diagnosticTap;
     private boolean recognizing;
     private final Runnable timeout = this::dismiss;
@@ -80,7 +78,6 @@ public final class PassagePicker extends AccessibilityService {
     private void disconnect() {
         if (connected == this) connected = null;
         dismiss();
-        if (resultCard != null) resultCard.dismiss();
     }
 
     private String ui(int id, Object... args) { return AppLanguage.context(this).getString(id, args); }
@@ -374,32 +371,13 @@ public final class PassagePicker extends AccessibilityService {
     }
 
     private void showResult(List<String> paragraphs, int index) {
-        Dialog dialog = new Dialog(AppLanguage.context(this), android.R.style.Theme_Material_Light_Dialog_NoActionBar);
-        android.view.Window window = dialog.getWindow();
-        window.setType(WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY);
-        window.setTitle(ui(R.string.card_title));
-        LookupCard card = new LookupCard(dialog.getContext(), window, dialog::dismiss);
-        LookupContent content = new LookupContent(card.panel, () -> {
-            startActivity(new Intent(this, SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            dialog.dismiss();
-        });
-        dialog.setCanceledOnTouchOutside(true);
-        dialog.setOnKeyListener((d, key, event) -> key == KeyEvent.KEYCODE_BACK
-                && event.getAction() == KeyEvent.ACTION_UP && content.backToReading());
-        dialog.setOnDismissListener(d -> {
-            content.detach(true);
-            if (resultCard == dialog) { resultCard = null; BubbleService.showBall(true); }
-        });
         try {
-            dialog.show();
-        } catch (WindowManager.BadTokenException | SecurityException e) {
+            startActivity(PassageResultActivity.intent(this, paragraphs, index));
+        } catch (android.content.ActivityNotFoundException | SecurityException e) {
             pickFailed(ui(R.string.card_failed));
             return;
         }
-        resultCard = dialog;
         dismiss();
-        BubbleService.showBall(false);
-        content.begin(paragraphs, index, false);
     }
 
     private AccessibilityNodeInfo targetRoot(int x, int y) {

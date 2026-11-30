@@ -13,30 +13,23 @@ import android.widget.*;
 
 /** 固定在屏幕底部、只能上下调高度的小卡片。 */
 final class LookupCard {
-    private static final int BOTTOM_GAP_DP = 3;
     final Panel panel;
     private final Context host;
     private final Window window;
     private final LinearLayout card;
     private final int safeHeight, edge, width;
-    private int bottomGap;
     private int preferredHeight;
     private final SharedPreferences placement;
 
     LookupCard(Activity host) {
-        this(host, host.getWindow(), host::finish);
         host.setFinishOnTouchOutside(true);
-    }
-
-    LookupCard(Context host, Window window, Runnable closeCard) {
         this.host = host;
-        this.window = window;
+        this.window = host.getWindow();
         edge = dp(8);
-        bottomGap = dp(BOTTOM_GAP_DP);
         Rect safe = availableBounds();
         safeHeight = safe.height();
         placement = host.getSharedPreferences("lookup_position", Context.MODE_PRIVATE);
-        width = Math.max(1, safe.width() - 2 * edge);
+        width = Math.max(1, safe.width());
         preferredHeight = Math.min(dp(placement.getInt("heightDp", 0)), maxHeight());
 
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
@@ -45,7 +38,8 @@ final class LookupCard {
         card.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable surface = new GradientDrawable();
         surface.setColor(0xfffffdf7);
-        surface.setCornerRadius(dp(18));
+        int corner = dp(18);
+        surface.setCornerRadii(new float[]{corner, corner, corner, corner, 0, 0, 0, 0});
         surface.setStroke(dp(1), 0xffb9d1c6);
         card.setBackground(surface);
         card.setClipToOutline(true);
@@ -105,7 +99,7 @@ final class LookupCard {
         close.setTextSize(22);
         close.setGravity(Gravity.CENTER);
         close.setContentDescription(host.getString(R.string.close));
-        close.setOnClickListener(v -> closeCard.run());
+        close.setOnClickListener(v -> host.finish());
         bar.addView(close, new FrameLayout.LayoutParams(dp(44), dp(40), Gravity.END));
         TextView engine = new TextView(host);
         engine.setTextColor(Panel.TEAL);
@@ -134,15 +128,6 @@ final class LookupCard {
         card.getViewTreeObserver().addOnWindowFocusChangeListener(focused -> {
             if (focused) hideNavigation();
         });
-        if (Build.VERSION.SDK_INT >= 30
-                && window.getAttributes().type == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY) {
-            // Some devices lay out accessibility overlays against the full display frame.
-            card.getViewTreeObserver().addOnGlobalLayoutListener(this::keepOverlayAboveNavigation);
-            card.setOnApplyWindowInsetsListener((view, insets) -> {
-                view.post(this::keepOverlayAboveNavigation);
-                return insets;
-            });
-        }
         align();
     }
 
@@ -158,21 +143,6 @@ final class LookupCard {
             decor.setSystemUiVisibility(decor.getSystemUiVisibility()
                     | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         }
-    }
-
-    private void keepOverlayAboveNavigation() {
-        if (!card.isAttachedToWindow() || !card.isShown() || card.getHeight() == 0) return;
-        int[] location = new int[2];
-        card.getLocationOnScreen(location);
-        int fittedBottom = location[1] + card.getHeight() + bottomGap;
-        WindowMetrics metrics = window.getWindowManager().getCurrentWindowMetrics();
-        int visibleBottomInset = metrics.getWindowInsets()
-                .getInsets(WindowInsets.Type.navigationBars() | WindowInsets.Type.displayCutout()).bottom;
-        int usableBottom = metrics.getBounds().bottom - visibleBottomInset;
-        int gap = dp(BOTTOM_GAP_DP) + Math.max(0, fittedBottom - usableBottom);
-        if (gap == bottomGap) return;
-        bottomGap = gap;
-        align();
     }
 
     private Rect availableBounds() {
@@ -220,12 +190,12 @@ final class LookupCard {
         int targetHeight = preferredHeight > 0 ? preferredHeight : WindowManager.LayoutParams.WRAP_CONTENT;
         int gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
         if (!fitChanged && params.width == width && params.height == targetHeight
-                && params.gravity == gravity && params.x == 0 && params.y == bottomGap) return;
+                && params.gravity == gravity && params.x == 0 && params.y == 0) return;
         params.gravity = gravity;
         params.width = width;
         params.height = targetHeight;
         params.x = 0;
-        params.y = bottomGap;
+        params.y = 0;
         window.setAttributes(params);
     }
 
