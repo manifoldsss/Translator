@@ -7,6 +7,8 @@ import android.os.Bundle;
 import android.text.InputType;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Toast;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -25,9 +27,35 @@ import com.google.android.gms.common.moduleinstall.ModuleInstallRequest;
 import com.google.android.gms.common.moduleinstall.ModuleInstallStatusUpdate.InstallState;
 import com.google.android.gms.common.moduleinstall.InstallStatusListener;
 import java.util.ArrayList;
+import java.util.EnumMap;
 
 public final class SettingsActivity extends Activity {
-    private Panel panel;
+    private enum Screen {
+        HOME(R.string.app_name, 0), HISTORY(R.string.nav_history, 1), FAVORITES(R.string.nav_favorites, 2),
+        SETTINGS(R.string.nav_settings, 3), USAGE(R.string.nav_usage, 1, HISTORY),
+        TRANSLATION(R.string.settings_translation, 3, SETTINGS), CAPTURE(R.string.settings_capture, 3, SETTINGS),
+        LLM(R.string.llm_setup, 3, TRANSLATION), HELP(R.string.settings_help_privacy, 3, SETTINGS);
+
+        final int title, tab;
+        final Screen parent;
+        Screen(int title, int tab) { this(title, tab, null); }
+        Screen(int title, int tab, Screen parent) {
+            this.title = title;
+            this.tab = tab;
+            this.parent = parent;
+        }
+    }
+
+    private static final String OPEN_LLM = "open_llm";
+    private static final Screen[] TABS = {Screen.HOME, Screen.HISTORY, Screen.FAVORITES, Screen.SETTINGS};
+    private final EnumMap<Screen, Panel> pages = new EnumMap<>(Screen.class);
+    private final EnumMap<Screen, Runnable> refreshers = new EnumMap<>(Screen.class);
+    private AppUi ui;
+    private AppNavigation navigation;
+    private HistoryPage history;
+    private Screen screen;
+    private boolean settingsFromHome, exitToLookup;
+    private TextView homeState, homeHint, homeLanguages;
     private EditText base, model, secret;
     private TextView status;
     private Button bubble;
@@ -37,82 +65,235 @@ public final class SettingsActivity extends Activity {
     };
 
     @Override protected void attachBaseContext(android.content.Context base) {
-        super.attachBaseContext(AppLanguage.context(base));
+        super.attachBaseContext(AppAppearance.context(AppLanguage.context(base)));
+    }
+
+    static Intent llmIntent(Context context) {
+        return new Intent(context, SettingsActivity.class).putExtra(OPEN_LLM, true);
     }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        setTitle(getString(R.string.settings_title));
-        panel = new Panel(this);
-        panel.action(getString(R.string.app_language) + " · " + appLanguageLabel(AppLanguage.selected(this)),
-                v -> chooseAppLanguage());
-        panel.action(getString(R.string.history_usage), v -> startActivity(new Intent(this, HistoryActivity.class)));
-        panel.action(getString(R.string.favorites), v -> startActivity(new Intent(this, FavoritesActivity.class)));
-        panel.text(getString(R.string.bubble_title), 22, true);
-        panel.text(getString(R.string.bubble_help), 15, false);
-        bubble = panel.action("", v -> toggleBubble());
-        panel.text(getString(R.string.picker_heading), 20, true);
-        panel.text(getString(R.string.picker_help), 15, false);
+        ui = new AppUi(this);
+        navigation = new AppNavigation(this, ui,
+                new int[]{R.string.nav_home, R.string.nav_history, R.string.nav_favorites, R.string.nav_settings},
+                new int[]{R.drawable.app_home, R.drawable.app_history, R.drawable.app_book, R.drawable.app_settings},
+                index -> {
+                    settingsFromHome = false;
+                    exitToLookup = false;
+                    show(TABS[index]);
+                }, this::onBackPressed, () -> show(Screen.USAGE));
+        boolean openLlm = getIntent().getBooleanExtra(OPEN_LLM, false);
+        settingsFromHome = state != null && state.getBoolean("settingsFromHome");
+        exitToLookup = state == null ? openLlm && getCallingActivity() != null : state.getBoolean("exitToLookup");
+        show(state == null ? (openLlm ? Screen.LLM : Screen.HOME) : Screen.valueOf(state.getString("screen")));
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("screen", screen.name());
+        state.putBoolean("settingsFromHome", settingsFromHome);
+        state.putBoolean("exitToLookup", exitToLookup);
+    }
+
+    private void show(Screen next) {
+        if (screen == next) return;
+        if (screen == Screen.HISTORY) history.dismissPendingRecord();
+        View focused = getCurrentFocus();
+        if (focused instanceof EditText) {
+            getSystemService(InputMethodManager.class).hideSoftInputFromWindow(focused.getWindowToken(), 0);
+        }
+        Panel page = pages.get(next);
+        if (page == null) {
+            page = new Panel(ui);
+            createPage(next, page);
+            pages.put(next, page);
+        }
+        screen = next;
+        setTitle(next.title);
+        View content = next == Screen.HISTORY ? history.view : page.scroll;
+        navigation.show(content, next.title, next.tab, next.parent != null, next == Screen.HISTORY);
+        refreshScreen();
+    }
+
+    private void refreshScreen() {
+        Runnable refresh = refreshers.get(screen);
+        if (refresh != null) refresh.run();
+    }
+
+    private void createPage(Screen target, Panel panel) {
+        switch (target) {
+            case HOME: createHome(panel); break;
+            case SETTINGS: createSettings(panel); break;
+            case TRANSLATION: createTranslation(panel); break;
+            case CAPTURE: createCapture(panel); break;
+            case LLM: createLlm(panel); break;
+            case HELP: createHelp(panel); break;
+            case HISTORY:
+                history = new HistoryPage(this, panel);
+                refreshers.put(target, history::refresh);
+                break;
+            case USAGE:
+                refreshers.put(target, new UsagePage(this, panel)::render);
+                break;
+            case FAVORITES:
+                refreshers.put(target, new FavoritesPage(this, panel)::render);
+                break;
+        }
+    }
+
+    @Override public void onBackPressed() {
+        if (screen == Screen.HOME || (screen == Screen.LLM && exitToLookup)) {
+            super.onBackPressed();
+        } else if ((screen == Screen.TRANSLATION || screen == Screen.CAPTURE) && settingsFromHome) {
+            settingsFromHome = false;
+            show(Screen.HOME);
+        } else {
+            show(screen.parent == null ? Screen.HOME : screen.parent);
+        }
+    }
+
+    private void createHome(Panel panel) {
+        LinearLayout card = ui.column();
+        card.setBackground(ui.shape(ui.container, 24));
+        card.setPadding(ui.dp(20), ui.dp(20), ui.dp(20), ui.dp(20));
+        homeState = ui.text("", 24, ui.ink, true);
+        card.addView(homeState);
+        homeHint = ui.text("", 14, ui.muted, false);
+        ui.add(card, homeHint, 8);
+        bubble = ui.button("", true, v -> toggleBubble());
+        ui.add(card, bubble, 20);
+        ui.add(panel.body, card, 0);
+
+        ui.section(panel.body, R.string.current_translation, 24);
+        homeLanguages = ui.row(panel.body, getText(R.string.settings_translation), " ", v -> {
+            settingsFromHome = true;
+            show(Screen.TRANSLATION);
+        });
+        ui.row(panel.body, getText(R.string.settings_capture), getText(R.string.capture_summary), v -> {
+            settingsFromHome = true;
+            show(Screen.CAPTURE);
+        });
+        refreshers.put(Screen.HOME, this::updateHome);
+    }
+
+    private void updateHome() {
+        updateBubble();
+        SharedPreferences prefs = Account.prefs(this);
+        TranslationLanguages languages = TranslationLanguages.load(this);
+        String engine = GoogleOffline.selected(this) ? getString(R.string.google_offline) : "LLM";
+        homeLanguages.setText(getString(R.string.translation_summary,
+                TranslationLanguages.name(this, languages.source),
+                TranslationLanguages.name(this, languages.target), engine));
+    }
+
+    private void createSettings(Panel panel) {
+        ui.row(panel.body, getText(R.string.settings_translation), getText(R.string.translation_settings_summary), v -> show(Screen.TRANSLATION));
+        ui.row(panel.body, getText(R.string.settings_capture), getText(R.string.capture_summary), v -> show(Screen.CAPTURE));
+        ui.section(panel.body, R.string.app_name, 22);
+        ui.row(panel.body, getText(R.string.appearance), getText(AppAppearance.selected(this).label), v -> chooseAppearance());
+        ui.row(panel.body, getText(R.string.app_language), appLanguageLabel(AppLanguage.selected(this)), v -> chooseAppLanguage());
+        ui.row(panel.body, getText(R.string.settings_help_privacy), null, v -> show(Screen.HELP));
+    }
+
+    private void chooseAppearance() {
+        AppAppearance[] choices = AppAppearance.values();
+        CharSequence[] labels = new CharSequence[choices.length];
+        for (int i = 0; i < choices.length; i++) labels[i] = getText(choices[i].label);
+        AppAppearance selected = AppAppearance.selected(this);
+        new AlertDialog.Builder(this).setTitle(R.string.appearance)
+                .setSingleChoiceItems(labels, selected.ordinal(), (dialog, index) -> {
+                    dialog.dismiss();
+                    if (choices[index] != selected) choices[index].apply(this);
+                }).setNegativeButton(R.string.cancel, null).show();
+    }
+
+    private void createCapture(Panel panel) {
+        ui.section(panel.body, R.string.picker_heading, 0);
         pickerSettings = panel.action("", v -> {
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
-            catch (ActivityNotFoundException e) { status.setText(getString(R.string.picker_find)); }
+            catch (ActivityNotFoundException e) { Toast.makeText(this, R.string.picker_find, Toast.LENGTH_LONG).show(); }
         });
-        SharedPreferences p = Account.prefs(this);
-        Switch ocrOnly = new Switch(this);
-        ocrOnly.setText(R.string.picker_ocr_only);
-        ocrOnly.setMinHeight(panel.dp(48));
-        ocrOnly.setEnabled(Build.VERSION.SDK_INT >= 30);
-        ocrOnly.setChecked(p.getBoolean(PassagePicker.OCR_ONLY, false));
-        ocrOnly.setOnCheckedChangeListener((view, checked) ->
-                p.edit().putBoolean(PassagePicker.OCR_ONLY, checked).apply());
-        panel.body.addView(ocrOnly, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        panel.text(getString(R.string.picker_ocr_only_help), 15, false);
-        panel.text(getString(R.string.engine_heading), 25, true);
+        panel.text(getString(R.string.picker_help), 14, false);
+        SharedPreferences prefs = Account.prefs(this);
+        ui.section(panel.body, R.string.capture_ocr, 20);
+        captureSwitch(panel, prefs, R.string.picker_ocr_only, R.string.picker_ocr_only_help, PassagePicker.OCR_ONLY);
+        captureSwitch(panel, prefs, R.string.picker_llm_filter, R.string.picker_llm_filter_help, OcrCandidates.ENABLED);
+        panel.action(getString(R.string.ocr_packs), v -> chooseOcr());
+        refreshers.put(Screen.CAPTURE, () -> pickerSettings.setText(
+                PassagePicker.available() ? R.string.picker_enabled : R.string.picker_enable));
+    }
+
+    private void captureSwitch(Panel panel, SharedPreferences prefs, int label, int help, String key) {
+        Switch control = new Switch(this);
+        control.setText(label);
+        control.setTextColor(ui.ink);
+        control.setMinHeight(ui.dp(48));
+        control.setEnabled(Build.VERSION.SDK_INT >= 30);
+        control.setChecked(prefs.getBoolean(key, false));
+        control.setOnCheckedChangeListener((view, checked) -> prefs.edit().putBoolean(key, checked).apply());
+        panel.body.addView(control, new LinearLayout.LayoutParams(-1, -2));
+        panel.text(getString(help), 14, false);
+    }
+
+    private void createTranslation(Panel panel) {
+        SharedPreferences prefs = Account.prefs(this);
+        TranslationLanguages languages = TranslationLanguages.load(this);
+        ui.section(panel.body, R.string.settings_languages, 0);
+        languagePicker(panel, prefs, getString(R.string.source_language), TranslationLanguages.SOURCE, languages.source, true);
+        languagePicker(panel, prefs, getString(R.string.target_language), TranslationLanguages.TARGET,
+                prefs.getString(TranslationLanguages.TARGET, TranslationLanguages.SYSTEM), false);
+        ui.section(panel.body, R.string.engine_heading, 22);
         RadioGroup engines = new RadioGroup(this);
+        engines.setBackground(ui.shape(ui.card, 16));
+        engines.setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(4));
         RadioButton llm = new RadioButton(this);
         llm.setId(104);
         llm.setText("LLM");
         RadioButton google = new RadioButton(this);
         google.setId(105);
-        google.setText(getString(R.string.google_offline));
-        engines.addView(llm);
-        engines.addView(google);
+        google.setText(R.string.google_offline);
+        for (RadioButton choice : new RadioButton[]{llm, google}) {
+            choice.setMinHeight(ui.dp(48));
+            choice.setTextColor(ui.ink);
+            engines.addView(choice);
+        }
         panel.body.addView(engines);
         engines.check(GoogleOffline.selected(this) ? google.getId() : llm.getId());
         engines.setOnCheckedChangeListener((group, id) -> {
-            p.edit().putBoolean("google_offline", id == google.getId()).apply();
+            prefs.edit().putBoolean("google_offline", id == google.getId()).apply();
             if (getCallingActivity() != null) setResult(RESULT_OK);
         });
-        panel.text(getString(R.string.packs_help), 15, false);
-        TranslationLanguages languages = TranslationLanguages.load(this);
-        languagePicker(p, getString(R.string.source_language), TranslationLanguages.SOURCE, languages.source, true);
-        languagePicker(p, getString(R.string.target_language), TranslationLanguages.TARGET,
-                p.getString(TranslationLanguages.TARGET, TranslationLanguages.SYSTEM), false);
-        panel.action(getString(R.string.translation_packs), v -> showTranslationPacks());
-        panel.action(getString(R.string.ocr_packs), v -> chooseOcr());
+        ui.row(panel.body, getText(R.string.llm_setup), null, v -> show(Screen.LLM));
+        ui.row(panel.body, getText(R.string.translation_packs), null, v -> showTranslationPacks());
+        panel.text(getString(R.string.packs_help), 14, false);
+    }
 
-        panel.text(getString(R.string.llm_setup), 20, true);
-        panel.text(getString(R.string.llm_help), 16, false);
-        base = field(getString(R.string.api_base), 101, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        base.setText(p.getString("base", Account.DEFAULT_BASE));
-        model = field(getString(R.string.model_name), 102, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
-        model.setText(p.getString("model", ""));
+    private void createLlm(Panel panel) {
+        SharedPreferences prefs = Account.prefs(this);
+        panel.text(getString(R.string.llm_help), 15, false);
+        base = field(panel, getString(R.string.api_base), 101, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        base.setText(prefs.getString("base", Account.DEFAULT_BASE));
+        model = field(panel, getString(R.string.model_name), 102, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        model.setText(prefs.getString("model", ""));
         model.setHint(getString(R.string.model_hint));
-        secret = field("API Key", 103, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        secret = field(panel, "API Key", 103, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         secret.setSaveEnabled(false);
-        secret.setHint(p.contains("secret") ? getString(R.string.key_saved) : getString(R.string.key_hint));
+        secret.setHint(prefs.contains("secret") ? getString(R.string.key_saved) : getString(R.string.key_hint));
+        ui.add(panel.body, ui.button(getText(R.string.save_settings), true, v -> save()), 16);
         status = panel.text("", 15, false);
-        status.setAccessibilityLiveRegion(TextView.ACCESSIBILITY_LIVE_REGION_POLITE);
-        panel.action(getString(R.string.save_settings), v -> save());
-        panel.text(getString(R.string.help_heading), 18, true);
-        panel.text(getString(R.string.help_text), 16, false);
-        panel.text(getString(R.string.privacy_heading), 20, true);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    }
+
+    private void createHelp(Panel panel) {
+        ui.section(panel.body, R.string.help_heading, 0);
+        panel.text(getString(R.string.help_text), 15, false);
+        ui.section(panel.body, R.string.privacy_heading, 20);
         panel.text(getString(R.string.privacy_engine), 15, false);
         panel.text(getString(R.string.privacy_access), 15, false);
         panel.text(getString(R.string.privacy_storage), 15, false);
         panel.text(getString(R.string.google_notice), 14, false);
-        panel.text(getString(R.string.source_notice), 15, false);
+        panel.text(getString(R.string.source_notice), 14, false);
     }
 
     private String appLanguageLabel(String language) {
@@ -202,7 +383,7 @@ public final class SettingsActivity extends Activity {
         String name = TranslationLanguages.name(this, language);
         LinearLayout content = new LinearLayout(this);
         content.setOrientation(LinearLayout.VERTICAL);
-        content.setPadding(panel.dp(24), panel.dp(14), panel.dp(24), panel.dp(8));
+        content.setPadding(ui.dp(24), ui.dp(14), ui.dp(24), ui.dp(8));
         TextView message = new TextView(this);
         message.setTextSize(16);
         message.setText(getString(R.string.download_size));
@@ -210,11 +391,11 @@ public final class SettingsActivity extends Activity {
         content.addView(message);
         ProgressBar progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setIndeterminate(true);
-        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Panel.TEAL));
+        progress.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(ui.primary));
         progress.setContentDescription(getString(R.string.installing_pack));
         progress.setVisibility(android.view.View.GONE);
-        LinearLayout.LayoutParams progressLayout = new LinearLayout.LayoutParams(-1, panel.dp(6));
-        progressLayout.topMargin = panel.dp(12);
+        LinearLayout.LayoutParams progressLayout = new LinearLayout.LayoutParams(-1, ui.dp(6));
+        progressLayout.topMargin = ui.dp(12);
         content.addView(progress, progressLayout);
         AlertDialog dialog = new AlertDialog.Builder(this)
                 .setTitle(getString(R.string.pack_download_title, name))
@@ -272,7 +453,7 @@ public final class SettingsActivity extends Activity {
         TextRecognizer recognizer = script.recognizer();
         var client = ModuleInstall.getClient(getApplicationContext());
         TextView message = new TextView(this);
-        message.setPadding(panel.dp(24), panel.dp(16), panel.dp(24), panel.dp(12));
+        message.setPadding(ui.dp(24), ui.dp(16), ui.dp(24), ui.dp(12));
         message.setText(getString(R.string.ocr_checking, getString(script.label)));
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(getString(R.string.ocr_packs))
                 .setView(message).setPositiveButton(getString(R.string.close), null).show();
@@ -301,7 +482,7 @@ public final class SettingsActivity extends Activity {
                 }).addOnFailureListener(error -> failed.run());
     }
 
-    private void languagePicker(SharedPreferences prefs, String label, String setting, String selected, boolean source) {
+    private void languagePicker(Panel panel, SharedPreferences prefs, String label, String setting, String selected, boolean source) {
         ArrayList<String> tags = new ArrayList<>(TranslateLanguage.getAllLanguages());
         tags.sort((a, b) -> TranslationLanguages.name(this, a).compareTo(TranslationLanguages.name(this, b)));
         tags.add(0, source ? TranslationLanguages.AUTO : TranslationLanguages.SYSTEM);
@@ -323,7 +504,7 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        pickerSettings.setText(PassagePicker.available() ? getString(R.string.picker_enabled) : getString(R.string.picker_enable));
+        refreshScreen();
     }
 
     @Override protected void onStart() {
@@ -336,7 +517,14 @@ public final class SettingsActivity extends Activity {
 
     @Override protected void onStop() { unregisterReceiver(bubbleState); super.onStop(); }
 
-    private void updateBubble() { bubble.setText(BubbleService.running() ? getString(R.string.bubble_close) : getString(R.string.bubble_open)); }
+    private void updateBubble() {
+        if (bubble == null) return;
+        boolean running = BubbleService.running();
+        bubble.setText(running ? R.string.bubble_close : R.string.bubble_open);
+        homeState.setText(running ? R.string.bubble_running : R.string.bubble_stopped);
+        if (!running && !Settings.canDrawOverlays(this)) homeHint.setText(R.string.home_permission_help);
+        else homeHint.setText(PassagePicker.available() ? R.string.home_tap_help : R.string.home_clipboard_help);
+    }
 
     private void toggleBubble() {
         if (BubbleService.running()) { stopService(new Intent(this, BubbleService.class)); return; }
@@ -345,7 +533,7 @@ public final class SettingsActivity extends Activity {
             startActivityForResult(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                     Uri.parse("package:" + getPackageName())), 71);
         } catch (ActivityNotFoundException e) {
-            status.setText(getString(R.string.overlay_permission));
+            Toast.makeText(this, R.string.overlay_permission, Toast.LENGTH_LONG).show();
         }
     }
 
@@ -359,7 +547,7 @@ public final class SettingsActivity extends Activity {
         if (code == 71 && Settings.canDrawOverlays(this)) startBubble();
     }
 
-    private EditText field(String name, int id, int type) {
+    private EditText field(Panel panel, String name, int id, int type) {
         TextView label = panel.text(name, 15, true);
         EditText field = new EditText(this);
         field.setId(id);

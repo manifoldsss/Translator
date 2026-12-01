@@ -31,19 +31,19 @@ public final class BubbleService extends Service {
     private String ui(int id) { return AppLanguage.context(this).getString(id); }
     static boolean running() { return active != null; }
 
-    private Notification notification() {
+    private Notification notification(Context language) {
         String channel = "reading_shortcut";
         Notification.Builder builder;
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager.class).createNotificationChannel(
-                    new NotificationChannel(channel, ui(R.string.bubble_title), NotificationManager.IMPORTANCE_LOW));
+                    new NotificationChannel(channel, language.getString(R.string.bubble_title), NotificationManager.IMPORTANCE_LOW));
             builder = new Notification.Builder(this, channel);
         } else builder = new Notification.Builder(this);
         PendingIntent close = PendingIntent.getService(this, 0, new Intent(this, BubbleService.class)
                 .setAction(STOP), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-        return builder.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle(ui(R.string.bubble_notification))
-                .setContentText(ui(R.string.bubble_notification_text)).setOngoing(true)
-                .addAction(android.R.drawable.ic_menu_close_clear_cancel, ui(R.string.bubble_close), close).build();
+        return builder.setSmallIcon(android.R.drawable.ic_menu_search).setContentTitle(language.getString(R.string.bubble_notification))
+                .setContentText(language.getString(R.string.bubble_notification_text)).setOngoing(true)
+                .addAction(android.R.drawable.ic_menu_close_clear_cancel, language.getString(R.string.bubble_close), close).build();
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int id) {
@@ -52,7 +52,8 @@ public final class BubbleService extends Service {
         }
         if (active != null) return START_NOT_STICKY;
         try {
-            startForeground(41, notification());
+            Context language = AppLanguage.context(this);
+            startForeground(41, notification(language));
             windows = getSystemService(WindowManager.class);
             int size = Math.round(44 * getResources().getDisplayMetrics().density);
             int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
@@ -62,12 +63,11 @@ public final class BubbleService extends Service {
                     PixelFormat.TRANSLUCENT);
             position.gravity = Gravity.TOP | Gravity.LEFT;
             ball = new TextView(this);
-            ball.setText(ui(R.string.bubble_glyph));
             ball.setTextSize(19);
             ball.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             ball.setGravity(Gravity.CENTER);
             ball.setTextColor(0xffffffff);
-            ball.setContentDescription(ui(R.string.bubble_drag));
+            updateLabel(language);
             GradientDrawable bg = new GradientDrawable();
             bg.setShape(GradientDrawable.OVAL);
             bg.setColor(Panel.TEAL);
@@ -127,10 +127,16 @@ public final class BubbleService extends Service {
     }
 
     static void refreshLanguage() {
-        if (active == null) return;
-        active.ball.setText(active.ui(R.string.bubble_glyph));
-        active.ball.setContentDescription(active.ui(R.string.bubble_drag));
-        active.getSystemService(NotificationManager.class).notify(41, active.notification());
+        BubbleService service = active;
+        if (service == null) return;
+        Context language = AppLanguage.context(service);
+        service.updateLabel(language);
+        service.getSystemService(NotificationManager.class).notify(41, service.notification(language));
+    }
+
+    private void updateLabel(Context language) {
+        ball.setText(language.getText(R.string.bubble_glyph));
+        ball.setContentDescription(language.getText(R.string.bubble_drag));
     }
 
     static void showBall(boolean show) {

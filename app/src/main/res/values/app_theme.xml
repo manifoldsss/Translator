@@ -1,0 +1,21 @@
+<resources>
+    <color name="app_surface">#F5FAF7</color>
+    <color name="app_card">#FFFFFF</color>
+    <color name="app_container">#EAF3EE</color>
+    <color name="app_ink">#192822</color>
+    <color name="app_muted">#48605A</color>
+    <color name="app_outline">#CEDDD5</color>
+    <color name="app_primary">#176B53</color>
+    <color name="app_on_primary">#FFFFFF</color>
+    <color name="app_primary_container">#A5F2D4</color>
+    <color name="app_on_primary_container">#00513D</color>
+    <style name="WordLensAppTheme" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/app_primary</item>
+        <item name="android:windowBackground">@color/app_surface</item>
+        <item name="android:statusBarColor">@color/app_surface</item>
+        <item name="android:navigationBarColor">@color/app_container</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

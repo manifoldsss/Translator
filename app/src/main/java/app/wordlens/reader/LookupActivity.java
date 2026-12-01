@@ -15,7 +15,7 @@ public class LookupActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         content = new LookupContent(new LookupCard(this).panel,
-                () -> startActivityForResult(new Intent(this, SettingsActivity.class), 1));
+                () -> startActivityForResult(SettingsActivity.llmIntent(this), 1));
         LookupContent.Session retained = (LookupContent.Session) getLastNonConfigurationInstance();
         if (retained != null) { content.reattach(retained); return; }
         if (this instanceof ClipboardLookupActivity) {

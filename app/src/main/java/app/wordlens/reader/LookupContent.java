@@ -2,6 +2,9 @@ package app.wordlens.reader;
 
 import android.os.Handler;
 import android.os.Looper;
+import android.content.res.ColorStateList;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.text.SpannableString;
 import android.text.TextPaint;
 import android.text.method.LinkMovementMethod;
@@ -37,6 +40,7 @@ final class LookupContent {
         Object pending;
         boolean google;
         boolean awaitingConfirmation;
+        boolean singleWordPassage;
         boolean retryAfterTruncation;
         TranslationLanguages languages;
         String error;
@@ -54,7 +58,11 @@ final class LookupContent {
         }
 
         // 末尾带提示词版本：改 prompt 后旧的缓存结果自动失效
-        String key() { return offset + "/" + (study ? "study" : "brief") + (google ? "/v4" : "/v5"); }
+        static String key(int offset, boolean study, boolean google, String text) {
+            String version = google ? "/v4" : offset < 0 && text.indexOf('\n') >= 0 ? "/v6" : "/v5";
+            return offset + "/" + (study ? "study" : "brief") + version;
+        }
+        String key() { return key(offset, study, google, selection.text); }
         String resultKey() { return (google ? "google/" : "llm/") + key(); }
 
         void cancel() {
@@ -89,9 +97,18 @@ final class LookupContent {
                     String cacheKey = key + "/" + source + "/" + target;
                     answer = journal.cached(base, model, selection.text, cacheKey);
                     if (answer == null) {
-                        answer = request == null
-                                ? GoogleOffline.translate(context, start < 0 ? selection.text : selection.wordAt(start), source, target)
-                                : request.run(context, account, selection, start, detailed, source, target, retryLonger);
+                        if (request == null) {
+                            answer = GoogleOffline.translate(context,
+                                    start < 0 ? selection.text : selection.wordAt(start), source, target);
+                        } else {
+                            try {
+                                answer = request.run(context, account, selection, start, detailed, source, target, retryLonger);
+                            } catch (Completion.TruncatedResponse first) {
+                                if (start < 0 || retryLonger) throw first;
+                                recordTruncatedUsage(journal, base, model, request);
+                                answer = request.run(context, account, selection, start, detailed, source, target, true);
+                            }
+                        }
                         if (answer == null || answer.trim().isEmpty()) {
                             answer = null;
                             problem = context.getString(R.string.empty_result);
@@ -103,8 +120,7 @@ final class LookupContent {
                 catch (Completion.TruncatedResponse e) {
                     truncated = true;
                     problem = e.getMessage();
-                    try { journal.recordUsage(base, model, request); }
-                    catch (android.database.SQLException ignored) { }
+                    recordTruncatedUsage(journal, base, model, request);
                 }
                 catch (Completion.ServiceError e) { problem = e.getMessage(); }
                 catch (org.json.JSONException e) { problem = context.getString(R.string.incompatible_response); }
@@ -124,10 +140,15 @@ final class LookupContent {
                 });
             }, "wordlens-translation").start();
         }
+
+        private static void recordTruncatedUsage(Journal journal, String base, String model, Completion request) {
+            try { journal.recordUsage(base, model, request); }
+            catch (android.database.SQLException ignored) { }
+        }
     }
 
     final void showMessage(String message) {
-        panel.body.removeAllViews();
+        panel.clearLookupContent();
         panel.text(message, 16, false);
     }
 
@@ -146,6 +167,10 @@ final class LookupContent {
     }
 
     private void begin(List<String> paragraphs, int position, boolean interrupted, boolean confirm) {
+        beginPicked(paragraphs, position, interrupted, confirm, null);
+    }
+
+    void beginPicked(List<String> paragraphs, int position, boolean interrupted, boolean confirm, String translation) {
         String text = paragraphs.get(position);
         if (text.isEmpty() || text.length() > 6000) {
             showMessage(text.isEmpty() ? panel.host.getString(R.string.select_text_first) : panel.host.getString(R.string.selection_long));
@@ -156,7 +181,12 @@ final class LookupContent {
         session.languages = TranslationLanguages.load(panel.host);
         session.view = this;
         session.awaitingConfirmation = confirm;
-        if (confirm) draw();
+        if (translation != null && !session.google) {
+            session.singleWordPassage = session.selection.singleWord >= 0;
+            session.offset = -1;
+            session.results.put(session.resultKey(), translation);
+            draw();
+        } else if (confirm) draw();
         else if (!interrupted) fetch();
         else {
             session.error = panel.host.getString(R.string.interrupted);
@@ -195,7 +225,7 @@ final class LookupContent {
     }
 
     private void draw() {
-        panel.body.removeAllViews();
+        panel.clearLookupContent();
         Selection sel = session.selection;
         if (session.awaitingConfirmation) {
             panel.readingBack.setVisibility(View.GONE);
@@ -207,10 +237,11 @@ final class LookupContent {
             panel.text(sel.text, 18, false);
             return;
         }
-        panel.readingBack.setVisibility(session.offset >= 0 && sel.singleWord < 0 ? View.VISIBLE : View.GONE);
+        panel.readingBack.setVisibility(session.offset >= 0 && (sel.singleWord < 0 || session.singleWordPassage)
+                ? View.VISIBLE : View.GONE);
         panel.readingBack.setOnClickListener(v -> backToReading());
-        if (sel.singleWord < 0 && session.offset < 0) {
-            panel.text(session.google ? panel.host.getString(R.string.original_translate_word) : panel.host.getString(R.string.original_lookup_word), 13, true).setTextColor(Panel.TEAL);
+        if (session.offset < 0) {
+            accentLabel(panel.host.getString(session.google ? R.string.original_translate_word : R.string.original_lookup_word), 13);
             TextView sentence = panel.text("", 18, false);
             SpannableString linked = new SpannableString(sel.text);
             for (int[] word : sel.words) {
@@ -218,7 +249,8 @@ final class LookupContent {
                 linked.setSpan(new ClickableSpan() {
                     @Override public void onClick(View v) { select(start, false); }
                     @Override public void updateDrawState(TextPaint paint) {
-                        paint.setColor(start == session.offset ? Panel.TEAL : Panel.INK);
+                        AppUi colors = panel.lookupColors();
+                        paint.setColor(start == session.offset ? colors.primary : colors.ink);
                         paint.setFakeBoldText(start == session.offset);
                         paint.setUnderlineText(start == session.offset);
                     }
@@ -226,15 +258,16 @@ final class LookupContent {
             }
             sentence.setText(linked);
             sentence.setMovementMethod(LinkMovementMethod.getInstance());
-        }
-        if (session.offset < 0) {
-            panel.text(panel.host.getString(R.string.translation_heading, TranslationLanguages.name(panel.host, session.languages.target)), 14, true)
-                    .setTextColor(Panel.TEAL);
+            panel.bindLookupColors(colors -> sentence.setHighlightColor(colors.primaryContainer));
+            panel.lookupDivider();
+            accentLabel(panel.host.getString(R.string.translation_heading), 14);
         } else {
             panel.text(sel.wordAt(session.offset), 23, true);
         }
-        if (sel.singleWord >= 0 && !session.google)
-            panel.text(panel.host.getString(R.string.word_without_context), 12, false).setTextColor(0xff596d62);
+        if (sel.singleWord >= 0 && !session.google) {
+            TextView hint = panel.text(panel.host.getString(R.string.word_without_context), 12, false);
+            panel.bindLookupColors(colors -> hint.setTextColor(colors.muted));
+        }
         if (session.study) panel.text(panel.host.getString(R.string.study), 16, true);
         String output = session.results.get(session.resultKey());
         if (output == null && session.error == null && session.pending != null) {
@@ -245,11 +278,12 @@ final class LookupContent {
             waiting.setPadding(0, panel.dp(6), 0, panel.dp(5));
             ProgressBar progress = new ProgressBar(panel.host, null, android.R.attr.progressBarStyleSmall);
             progress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            panel.bindLookupColors(colors -> progress.setIndeterminateTintList(ColorStateList.valueOf(colors.primary)));
             waiting.addView(progress, new LinearLayout.LayoutParams(panel.dp(18), panel.dp(18)));
             TextView status = new TextView(panel.host);
             status.setText(message);
             status.setTextSize(16);
-            status.setTextColor(Panel.INK);
+            panel.bindLookupColors(colors -> status.setTextColor(colors.ink));
             status.setPaddingRelative(panel.dp(8), 0, 0, 0);
             status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
             waiting.addView(status);
@@ -257,7 +291,10 @@ final class LookupContent {
         } else if (output != null || session.error != null) {
             panel.text(output != null ? output : session.error, 16, false);
         }
-        if (session.google && output != null) GoogleOffline.showAttribution(panel.body);
+        if (session.google && output != null) {
+            android.widget.ImageView badge = GoogleOffline.showAttribution(panel.body);
+            badge.setBackgroundColor(android.graphics.Color.WHITE);
+        }
         LinearLayout actions = new LinearLayout(panel.host);
         panel.body.addView(actions);
         if (session.error != null) {
@@ -273,13 +310,12 @@ final class LookupContent {
                 ((android.widget.Button) v).setText(panel.host.getString(R.string.word_saved));
             });
         }
-        LinearLayout tools = new LinearLayout(panel.host);
-        panel.body.addView(tools);
-        if (session.offset < 0 || sel.singleWord >= 0) panel.action(tools, panel.host.getString(R.string.edit_original), v -> {
+        LinearLayout tools = panel.lookupTools();
+        if (session.offset < 0 || sel.singleWord >= 0) panel.lookupTool(tools, R.string.edit_original, v -> {
             session.draft = sel.text;
             drawEditor();
         });
-        panel.action(tools, session.google ? panel.host.getString(R.string.use_llm) : panel.host.getString(R.string.use_google), v -> {
+        panel.lookupTool(tools, session.google ? R.string.use_llm : R.string.use_google, v -> {
             session.google = !session.google;
             session.study = false;
             session.retryAfterTruncation = false;
@@ -297,8 +333,13 @@ final class LookupContent {
         panel.scroll.post(() -> panel.scroll.scrollTo(0, position));
     }
 
+    private void accentLabel(String value, int size) {
+        TextView label = panel.text(value, size, true);
+        panel.bindLookupColors(colors -> label.setTextColor(colors.primary));
+    }
+
     private void drawEditor() {
-        panel.body.removeAllViews();
+        panel.clearLookupContent();
         panel.readingBack.setVisibility(View.GONE);
         panel.text(panel.host.getString(R.string.edit_original), 16, true);
         EditText editor = new EditText(panel.host);
@@ -306,6 +347,19 @@ final class LookupContent {
         editor.setMinLines(3);
         editor.setMaxLines(8);
         editor.setText(session.draft);
+        panel.bindLookupColors(colors -> {
+            editor.setTextColor(colors.ink);
+            editor.setHighlightColor(colors.primaryContainer);
+            editor.setBackgroundTintList(ColorStateList.valueOf(colors.primary));
+            if (Build.VERSION.SDK_INT >= 29) {
+                Drawable cursor = editor.getTextCursorDrawable();
+                if (cursor != null) {
+                    cursor = cursor.mutate();
+                    cursor.setTint(colors.primary);
+                    editor.setTextCursorDrawable(cursor);
+                }
+            }
+        });
         Session editing = session;
         editor.addTextChangedListener(new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
@@ -341,6 +395,7 @@ final class LookupContent {
     private void openParagraph(int position) {
         session.paragraph = position;
         session.selection = new Selection(session.paragraphs.get(position));
+        session.singleWordPassage = false;
         session.offset = session.selection.singleWord;
         session.study = false;
         session.readingPosition = 0;
@@ -358,7 +413,8 @@ final class LookupContent {
 
     boolean backToReading() {
         if (session != null && session.draft != null) { closeEditor(); draw(); return true; }
-        if (session == null || session.offset < 0 || session.selection.singleWord >= 0) return false;
+        if (session == null || session.offset < 0
+                || (session.selection.singleWord >= 0 && !session.singleWordPassage)) return false;
         select(-1, false);
         return true;
     }

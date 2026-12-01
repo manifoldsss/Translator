@@ -18,7 +18,7 @@ final class Completion {
 
     private static final String TRANSLATE =
             "把 <text> 译成自然、地道的目标语言。"
-            + "人名、机构、术语、数字、URL、代码保持原样。不要逐字直译，不要解释，不要附带英文原文。";
+            + "人名、机构、术语、数字、URL、代码保持原样。保留原文的分段和列表结构。不要逐字直译，不要解释，不要附带英文原文。";
 
     private static final String CONTEXT_LEAD =
             "<text> 里用 ⟦ ⟧ 包住的是目标词，只解释它在这句话里的意思。";
@@ -80,8 +80,30 @@ final class Completion {
         // 整段翻译按原文长度给预算，单词卡片固定一屏的量
         int budget = offset < 0
                 ? Math.min(4000, Math.max(800, selection.text.length() / 2))
-                : (study ? 900 : 500);
+                : (study ? 1536 : 1024);
         if (retryAfterTruncation) budget *= 2;
+        return request(context, account, messages, budget);
+    }
+
+    String selectAndTranslate(android.content.Context context, Account account, String input,
+                              TranslationLanguages languages) throws Exception {
+        String instructions = BASE + "识别用户点击的一段可见正文。anchor_id 是点击所在行，"
+                + "box 是相对于该行左上角的矩形坐标 [左,上,右,下]。"
+                + "选出点击处附近属于同一条评论或同一正文区的内容。排除作者、日期、点赞量、按钮及相邻评论。"
+                + "必须包含点击行。若同一正文区有多段，每段单独分组，保持阅读顺序。"
+                + "输入如果有 paragraph_start_id，表示该行是屏幕上可见的新段落起点，跨此边界的行必须分组。"
+                + "只返回一个 JSON 对象，字段 paragraphs 是数组。每个元素有 line_ids 和 translation，"
+                + "分别是按原顺序排列的整数行号和该段译文。无法判断时 paragraphs 为空数组。"
+                + "目标语言为 " + TranslationLanguages.promptName(languages.target) + "。";
+        JSONArray messages = new JSONArray()
+                .put(new JSONObject().put("role", "system").put("content", instructions))
+                .put(new JSONObject().put("role", "user").put("content", input));
+        return request(context, account, messages, 1800);
+    }
+
+    private String request(android.content.Context context, Account account, JSONArray messages, int budget)
+            throws Exception {
+        inputTokens = outputTokens = -1;
         JSONObject request = new JSONObject()
                 .put("model", account.model)
                 .put("messages", messages)

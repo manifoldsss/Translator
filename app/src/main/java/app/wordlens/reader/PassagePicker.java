@@ -28,6 +28,12 @@ public final class PassagePicker extends AccessibilityService {
     private static PassagePicker connected;
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout overlay;
+    private FrameLayout videoCard;
+    private LookupContent videoContent;
+    private int sourceWindowId;
+    private boolean youtube;
+    private Completion selectionJob;
+    private final android.util.LruCache<String, OcrCandidates.Pick> filteredPassages = new android.util.LruCache<>(5);
     private TextView hint;
     private boolean diagnosticTap;
     private boolean recognizing;
@@ -71,8 +77,14 @@ public final class PassagePicker extends AccessibilityService {
         } catch (RuntimeException ignored) { }
     }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOWS_CHANGED
+                || (videoCard == null && selectionJob == null)) return;
+        if (!sourceWindowVisible()) {
+            closeVideoCard();
+            if (selectionJob != null) dismiss();
+        }
     }
-    @Override public void onInterrupt() { dismiss(); }
+    @Override public void onInterrupt() { closeVideoCard(); dismiss(); }
     @Override public boolean onUnbind(Intent intent) {
         disconnect();
         return super.onUnbind(intent);
@@ -80,6 +92,7 @@ public final class PassagePicker extends AccessibilityService {
     @Override public void onDestroy() { disconnect(); super.onDestroy(); }
     private void disconnect() {
         if (connected == this) connected = null;
+        closeVideoCard();
         dismiss();
     }
 
@@ -88,7 +101,7 @@ public final class PassagePicker extends AccessibilityService {
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     private void open() {
-        if (overlay != null) return;
+        if (overlay != null || videoCard != null) return;
         FrameLayout layer = new FrameLayout(this);
         layer.setContentDescription(ui(R.string.tap_text_accessibility));
         layer.setBackgroundColor(android.graphics.Color.TRANSPARENT);
@@ -182,13 +195,17 @@ public final class PassagePicker extends AccessibilityService {
 
     private void dismiss() {
         main.removeCallbacks(timeout);
+        if (selectionJob != null) {
+            selectionJob.cancel();
+            selectionJob = null;
+        }
         diagnosticTap = false;
         recognizing = false;
         if (overlay == null) return;
         if (overlay.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(overlay);
         overlay = null;
         hint = null;
-        BubbleService.showBall(true);
+        BubbleService.showBall(videoCard == null);
     }
 
     private void pick(int x, int y) {
@@ -215,6 +232,9 @@ public final class PassagePicker extends AccessibilityService {
                 }
                 return;
             }
+            sourceWindowId = root == null ? -1 : root.getWindowId();
+            youtube = root != null && "com.google.android.youtube".contentEquals(
+                    root.getPackageName() == null ? "" : root.getPackageName());
             if (ocrOnly) {
                 startOcr(root, x, y, null, true);
                 return;
@@ -273,6 +293,8 @@ public final class PassagePicker extends AccessibilityService {
             return;
         }
         FrameLayout session = overlay;
+        boolean collectCandidates = Account.prefs(this).getBoolean(OcrCandidates.ENABLED, false)
+                && !GoogleOffline.selected(this);
         recognizing = true;
         retryHint(ui(R.string.recognizing_text));
         boolean byWindow = Build.VERSION.SDK_INT >= 34;
@@ -307,7 +329,7 @@ public final class PassagePicker extends AccessibilityService {
                         android.graphics.Bitmap pixels = section.copy(android.graphics.Bitmap.Config.ARGB_8888, false);
                         if (section != screen) section.recycle();
                         screen.recycle();
-                        PassageOcr.read(AppLanguage.context(PassagePicker.this), pixels, x - crop.left, y - crop.top, source, dp(16),
+                        PassageOcr.read(AppLanguage.context(PassagePicker.this), pixels, x - crop.left, y - crop.top, source, dp(16), collectCandidates,
                                 (passage, error) -> finishOcr(session, passage, error));
                     } catch (RuntimeException e) { onFailure(-1); }
                 }
@@ -327,7 +349,59 @@ public final class PassagePicker extends AccessibilityService {
         if (error != null) pickFailed(error);
         else if (passage == null)
             pickFailed(ui(R.string.no_text_near_tap));
-        else showResult(passage.paragraphs, passage.index);
+        else if (passage.candidates != null && !GoogleOffline.selected(this)) filterWithLlm(session, passage);
+        else showResult(passage.paragraphs, passage.index, null, false);
+    }
+
+    private void filterWithLlm(FrameLayout session, PassageOcr.Passage passage) {
+        android.content.Context context = AppLanguage.context(this);
+        Completion job = new Completion();
+        selectionJob = job;
+        recognizing = true;
+        retryHint(ui(R.string.picker_llm_filtering));
+        main.removeCallbacks(timeout);
+        main.postDelayed(timeout, 90000);
+        new Thread(() -> {
+            OcrCandidates.Pick result = null;
+            Account account = null;
+            try {
+                account = Account.load(context);
+                if (account != null) {
+                    TranslationLanguages languages = TranslationLanguages.load(context);
+                    String input = passage.candidates.input().toString();
+                    String key = account.base + "\n" + account.model + "\n" + languages.source + "\n"
+                            + languages.target + "\n" + input;
+                    result = filteredPassages.get(key);
+                    if (result == null) {
+                        result = passage.candidates.parse(job.selectAndTranslate(context, account, input, languages));
+                        filteredPassages.put(key, result);
+                        String source = languages.identifySource(context, result.text);
+                        Journal.get(context).save(account.base, account.model, result.text,
+                                LookupContent.Session.key(-1, false, false, result.text) + "/" + source + "/" + languages.target,
+                                result.translation, job);
+                    }
+                }
+            } catch (Exception e) {
+                if (result == null && account != null && (job.inputTokens >= 0 || job.outputTokens >= 0)) {
+                    try { Journal.get(context).recordUsage(account.base, account.model, job); }
+                    catch (android.database.SQLException ignored) { }
+                }
+            }
+            OcrCandidates.Pick picked = result;
+            main.post(() -> {
+                if (selectionJob != job || overlay != session) return;
+                selectionJob = null;
+                if (!sourceWindowVisible()) { dismiss(); return; }
+                if (picked == null) {
+                    Toast.makeText(context, ui(R.string.picker_llm_local), Toast.LENGTH_SHORT).show();
+                    showResult(passage.paragraphs, passage.index, null, true);
+                    return;
+                }
+                List<String> paragraphs = new java.util.ArrayList<>(passage.paragraphs);
+                paragraphs.set(passage.index, picked.text);
+                showResult(paragraphs, passage.index, picked.translation, false);
+            });
+        }, "wordlens-passage-selection").start();
     }
 
     private Rect ocrCrop(AccessibilityNodeInfo root, Rect window, int x, int y, boolean ocrOnly) {
@@ -397,17 +471,61 @@ public final class PassagePicker extends AccessibilityService {
     }
 
     private void showResult(String text) {
-        showResult(Collections.singletonList(text), 0);
+        showResult(Collections.singletonList(text), 0, null, false);
     }
 
-    private void showResult(List<String> paragraphs, int index) {
+    private void showResult(List<String> paragraphs, int index, String translation, boolean confirm) {
         try {
-            startActivity(PassageResultActivity.intent(this, paragraphs, index));
-        } catch (android.content.ActivityNotFoundException | SecurityException e) {
+            if (youtube) showVideoCard(paragraphs, index, translation, confirm);
+            else startActivity(PassageResultActivity.intent(this, paragraphs, index, translation, confirm));
+        } catch (android.content.ActivityNotFoundException | SecurityException | WindowManager.BadTokenException e) {
             pickFailed(ui(R.string.card_failed));
             return;
         }
         dismiss();
+    }
+
+    private void showVideoCard(List<String> paragraphs, int index, String translation, boolean confirm) {
+        LookupCard card = new LookupCard(AppLanguage.context(this), this::closeVideoCard);
+        LookupContent content = new LookupContent(card.panel, () -> {
+            closeVideoCard();
+            startActivity(SettingsActivity.llmIntent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        });
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(-1, -1,
+                WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
+        params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE;
+        params.setTitle(ui(R.string.video_card_title));
+        card.root.setFocusableInTouchMode(true);
+        card.root.getViewTreeObserver().addOnGlobalFocusChangeListener((oldFocus, newFocus) -> {
+            if (newFocus != null) newFocus.setOnKeyListener((v, key, event) -> {
+                if (key != KeyEvent.KEYCODE_BACK && key != KeyEvent.KEYCODE_ESCAPE) return false;
+                if (event.getAction() == KeyEvent.ACTION_UP && !content.backToReading()) closeVideoCard();
+                return true;
+            });
+        });
+        getSystemService(WindowManager.class).addView(card.root, params);
+        videoCard = card.root;
+        videoContent = content;
+        card.root.requestFocus();
+        content.beginPicked(paragraphs, index, false, confirm, translation);
+    }
+
+    private void closeVideoCard() {
+        if (videoCard == null) return;
+        FrameLayout closing = videoCard;
+        videoCard = null;
+        videoContent.detach(true);
+        videoContent = null;
+        if (closing.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(closing);
+        BubbleService.showBall(overlay == null);
+    }
+
+    private boolean sourceWindowVisible() {
+        for (AccessibilityWindowInfo window : getWindows()) {
+            if (window.getId() == sourceWindowId)
+                return Build.VERSION.SDK_INT < 26 || !window.isInPictureInPictureMode();
+        }
+        return false;
     }
 
     private AccessibilityNodeInfo targetRoot(int x, int y) {

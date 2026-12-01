@@ -92,12 +92,13 @@ final class GoogleOffline {
         }
     }
 
-    static void showAttribution(LinearLayout parent) {
+    static ImageView showAttribution(LinearLayout parent) {
         ImageView badge = new ImageView(parent.getContext());
         badge.setImageResource(R.drawable.google_translate_attribution);
         badge.setContentDescription("Powered by Google Translate");
         badge.setAdjustViewBounds(true);
         int width = Math.round(144 * parent.getResources().getDisplayMetrics().density);
         parent.addView(badge, new LinearLayout.LayoutParams(width, -2));
+        return badge;
     }
 }

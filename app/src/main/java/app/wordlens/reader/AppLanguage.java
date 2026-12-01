@@ -29,8 +29,19 @@ final class AppLanguage {
     }
 
     static Context context(Context base) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            LocaleManager manager = base.getSystemService(LocaleManager.class);
+            LocaleList desired = manager.getApplicationLocales();
+            if (desired.isEmpty()) desired = manager.getSystemLocales();
+            if (desired.isEmpty() || desired.equals(base.getResources().getConfiguration().getLocales())) return base;
+
+            // Services and activities launched over another app can have a different resource configuration.
+            Configuration config = new Configuration();
+            config.setLocales(desired);
+            return base.createConfigurationContext(config);
+        }
         String language = selected(base);
-        if (language.isEmpty() || Build.VERSION.SDK_INT >= 33) return base;
+        if (language.isEmpty()) return base;
         Configuration config = new Configuration();
         config.setLocale(Locale.forLanguageTag(language));
         return base.createConfigurationContext(config);

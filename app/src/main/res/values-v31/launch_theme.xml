@@ -1,0 +1,7 @@
+<resources>
+    <style name="WordLensLaunchTheme" parent="@style/WordLensAppTheme">
+        <item name="android:windowSplashScreenBackground">@color/app_surface</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">@android:color/transparent</item>
+    </style>
+</resources>
