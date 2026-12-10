@@ -25,3 +25,10 @@ Android 划词和阅读翻译工具。可在其他应用中选择或分享文字
 Google 离线翻译由 [Google Translate](https://translate.google.com/) 的离线模型提供，通过 [ML Kit](https://developers.google.com/ml-kit/language/translation) 接入。使用前在设置的「Google 离线翻译包」下载所需语言。原文和译文在设备上处理，ML Kit 可能联网下载模型、获取更新并发送运行指标。
 
 本地数据库保留最近 100 条查询，按引擎和模型复用结果。可在「历史 → 用量」查看 Token 统计及费用估算，并调整模型单价。
+
+## 许可证
+
+句中词的项目代码采用 [Apache License 2.0](LICENSE)。第三方素材和依赖适用各自的许可证或使用条款。
+
+- 底部导航使用 Google Material Symbols Rounded 图标。[图标来源与许可声明](app/src/main/assets/licenses/material-symbols.txt)
+- OCR、语言识别和离线翻译使用 Google ML Kit。[ML Kit 使用条款](https://developers.google.com/ml-kit/terms)
