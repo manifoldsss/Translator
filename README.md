@@ -2,6 +2,8 @@
 
 Android 划词和阅读翻译工具。可在其他应用中选择或分享文字，也可以通过悬浮球翻译剪贴板，配合点选服务读取屏幕上的正文和评论。支持分享截图后点选识字。翻译卡里可以点词查看句中义和详细释义，并收藏生词。
 
+<img src="docs/wordlens-demo.gif" width="320" alt="句中词操作演示：打开短帖，点选正文翻译，查看单词详解并收藏到生词本">
+
 ## 下载安装
 
 在 [GitHub Releases](https://github.com/manifoldsss/Translator/releases) 下载签名 APK，支持 Android 6.0 及以上。悬浮球需要授予显示在其他应用上层的权限，点选正文可按需开启无障碍服务。通过悬浮球截图取文需要 Android 11 及以上。
