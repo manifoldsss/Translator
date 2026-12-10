@@ -1,6 +1,7 @@
 package app.wordlens.reader;
 
 import android.app.Activity;
+import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.os.Build;
@@ -21,14 +22,17 @@ final class AppNavigation {
     private final FrameLayout content;
     private final LinearLayout[] tabs;
     private final ImageView[] icons;
+    private final int[] images, selectedImages;
     private final TextView[] labels;
     private final TextView heading;
     private final ImageView back;
     private final Button usage;
 
-    AppNavigation(Activity host, AppUi ui, int[] titles, int[] images,
+    AppNavigation(Activity host, AppUi ui, int[] titles, int[] images, int[] selectedImages,
                   SelectTab select, Runnable goBack, Runnable showUsage) {
         this.ui = ui;
+        this.images = images;
+        this.selectedImages = selectedImages;
         root = ui.column();
         root.setBackgroundColor(ui.surface);
         root.setFocusableInTouchMode(true);
@@ -96,8 +100,9 @@ final class AppNavigation {
         for (int index = 0; index < tabs.length; index++) {
             boolean current = index == tab;
             tabs[index].setSelected(current);
+            icons[index].setImageResource(current ? selectedImages[index] : images[index]);
             icons[index].setBackground(current ? ui.shape(ui.primaryContainer, 16) : null);
-            icons[index].setColorFilter(current ? ui.onPrimaryContainer : ui.muted);
+            icons[index].setImageTintList(ColorStateList.valueOf(current ? ui.onPrimaryContainer : ui.muted));
             labels[index].setTextColor(current ? ui.ink : ui.muted);
         }
     }

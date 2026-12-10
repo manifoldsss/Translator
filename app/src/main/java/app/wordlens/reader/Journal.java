@@ -5,9 +5,45 @@ import android.content.Context;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.util.LruCache;
+import java.util.List;
 
 final class Journal extends SQLiteOpenHelper {
+    private static final int RECENT_LIMIT = 5;
     private static Journal instance;
+    private final LruCache<List<String>, String> recent = new LruCache<>(RECENT_LIMIT);
+    private final LruCache<List<String>, OcrCandidates.Pick> recentSelections = new LruCache<>(RECENT_LIMIT);
+    private final Object cacheLock = new Object();
+    private int cacheRevision;
+
+    String recentResult(List<String> key) { return recent.get(key); }
+
+    OcrCandidates.Pick recentSelection(List<String> key) { return recentSelections.get(key); }
+
+    int cacheRevision() {
+        synchronized (cacheLock) { return cacheRevision; }
+    }
+
+    void rememberResult(List<String> key, String answer, int revision) {
+        synchronized (cacheLock) {
+            if (revision == cacheRevision) recent.put(key, answer);
+        }
+    }
+
+    void rememberSelection(List<String> key, OcrCandidates.Pick selection, int revision) {
+        synchronized (cacheLock) {
+            if (revision == cacheRevision) recentSelections.put(key, selection);
+        }
+    }
+
+    private void invalidateRecent() {
+        synchronized (cacheLock) {
+            cacheRevision++;
+            recent.evictAll();
+            recentSelections.evictAll();
+        }
+    }
+
     static synchronized Journal get(Context c) {
         if (instance == null) instance = new Journal(c.getApplicationContext());
         return instance;
@@ -46,10 +82,12 @@ final class Journal extends SQLiteOpenHelper {
 
     void removeHistory(long id) {
         getWritableDatabase().delete("history", "id=?", new String[]{Long.toString(id)});
+        invalidateRecent();
     }
 
     void clearHistory() {
         getWritableDatabase().delete("history", null, null);
+        invalidateRecent();
     }
     String cached(String base,String model,String source,String mode) {
         try(Cursor c=getReadableDatabase().rawQuery("SELECT answer FROM history WHERE base=? AND model=? AND source=? AND mode=?",new String[]{base,model,source,mode})) {

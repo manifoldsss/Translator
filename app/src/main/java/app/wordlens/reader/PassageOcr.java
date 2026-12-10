@@ -3,19 +3,29 @@ package app.wordlens.reader;
 import android.graphics.Bitmap;
 import android.graphics.Rect;
 import android.content.Context;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import com.google.android.gms.common.moduleinstall.ModuleInstall;
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognizer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
+import java.nio.ByteBuffer;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.regex.Pattern;
 
 final class PassageOcr {
     static final int SHORT_LIMIT = 500;
-    private static final Pattern LIST_ITEM = Pattern.compile("^(?:[•●▪]|(?:[-*]|[0-9]{1,3}[.)])\\s).*");
-    private static final Pattern SENTENCE_END = Pattern.compile("[.!?。！？][’”\")\\]]*$");
+    private static final int LATIN_OCR_WIDTH = 864;
+    private static final long SNAPSHOT_TTL_MS = 8000;
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static volatile Snapshot lastSnapshot;
+    private static final Runnable EXPIRE_SNAPSHOT = () -> lastSnapshot = null;
     private static final Pattern POST_METRICS = Pattern.compile(
             "(?i)[·•]\\s*[0-9]+\\s*[smhdw]"
                     + "|(?:[·•]\\s*)?[0-9]+\\s*[smhdw]\\s*[·•]\\s*[0-9.,]+[kmb]?\\s+views?"
@@ -26,6 +36,7 @@ final class PassageOcr {
                     + "(?:\\h*[·•⋅]\\h*|(?:\\h+[\\p{L}\\p{M}\\p{N}_]{1,16})?"
                     + "\\h*(?:\\.{2,}|…)\\h*[·•⋅]?\\h*)"
                     + "[0-9]{1,3}\\h*[smhdwy](?:\\h+[0-9:⋮…]{1,4}){0,2}\\h*[⋮…:]?");
+    private static final Pattern NON_WORD = Pattern.compile("(?:[^\\p{L}\\p{M}\\p{N}]|[\\uFE0E\\uFE0F])+");
     interface Result {
         void accept(Passage passage, String error);
     }
@@ -59,7 +70,7 @@ final class PassageOcr {
         if (script != OcrScripts.LATIN) {
             ModuleInstall.getClient(context).areModulesAvailable(recognizer).addOnCompleteListener(task -> {
                 if (task.isSuccessful() && task.getResult().areModulesAvailable()) {
-                    recognize(context, recognizer, pixels, x, y, source, tolerance, collectCandidates, result);
+                        recognize(context, recognizer, pixels, x, y, source, tolerance, collectCandidates, false, result);
                 } else {
                     recognizer.close();
                     pixels.recycle();
@@ -69,26 +80,52 @@ final class PassageOcr {
             });
             return;
         }
-        recognize(context, recognizer, pixels, x, y, source, tolerance, collectCandidates, result);
+        if (pixels.getWidth() <= LATIN_OCR_WIDTH) {
+            recognize(context, recognizer, pixels, x, y, source, tolerance, collectCandidates, true, result);
+            return;
+        }
+        float scale = (float) LATIN_OCR_WIDTH / pixels.getWidth();
+        Bitmap smaller = Bitmap.createScaledBitmap(pixels, LATIN_OCR_WIDTH,
+                Math.max(1, Math.round(pixels.getHeight() * scale)), true);
+        recognize(context, recognizer, smaller, Math.round(x * scale), Math.round(y * scale),
+                source, Math.max(1, Math.round(tolerance * scale)), collectCandidates, true, (passage, error) -> {
+                    if (passage == null && error == null) {
+                        recognize(context, script.recognizer(), pixels, x, y, source, tolerance,
+                                collectCandidates, false, result);
+                    } else {
+                        pixels.recycle();
+                        result.accept(passage, error);
+                    }
+                });
     }
 
     private static void recognize(Context context, TextRecognizer recognizer, Bitmap pixels, int x, int y,
-                                  String source, int tolerance, boolean collectCandidates, Result result) {
+                                  String source, int tolerance, boolean collectCandidates, boolean reuse, Result result) {
         try {
+            byte[] digest = reuse ? fingerprint(pixels) : null;
+            Snapshot saved = lastSnapshot;
+            if (digest != null && saved != null && saved.matches(pixels, digest)) {
+                Passage passage = select(saved.page, x, y, tolerance, source, saved.metadata,
+                        saved.height, saved.dividers, collectCandidates);
+                recognizer.close();
+                pixels.recycle();
+                result.accept(passage, null);
+                return;
+            }
             recognizer.process(InputImage.fromBitmap(pixels, 0)).addOnCompleteListener(task -> {
                 try {
                     if (!task.isSuccessful()) result.accept(null, context.getString(R.string.ocr_failed));
                     else {
                         Text page = task.getResult();
                         Set<Rect> commentMetadata = CommentMetadata.find(page, pixels);
-                        Text.TextBlock hit = blockAt(page, x, y, tolerance, commentMetadata);
-                        // Visible character count cannot tell whether the start of a post is offscreen.
-                        Passage passage = hit == null ? null
-                                : paragraphAt(passageBlocks(page, hit, tolerance), hit, y, source, commentMetadata);
-                        if (passage != null && collectCandidates) {
-                            passage = new Passage(passage.paragraphs, passage.index,
-                                    OcrCandidates.around(page, hit, x, y, tolerance, commentMetadata));
+                        List<Integer> dividers = horizontalDividers(pixels);
+                        if (digest != null) {
+                            lastSnapshot = new Snapshot(pixels, digest, page, commentMetadata, dividers);
+                            MAIN.removeCallbacks(EXPIRE_SNAPSHOT);
+                            MAIN.postDelayed(EXPIRE_SNAPSHOT, SNAPSHOT_TTL_MS);
                         }
+                        Passage passage = select(page, x, y, tolerance, source, commentMetadata,
+                                pixels.getHeight(), dividers, collectCandidates);
                         result.accept(passage, null);
                     }
                 } finally {
@@ -103,100 +140,178 @@ final class PassageOcr {
         }
     }
 
-    private static Passage paragraphAt(List<Text.TextBlock> nearby, Text.TextBlock hit, int y, String source,
-                                        Set<Rect> commentMetadata) {
-        List<Row> fragments = new ArrayList<>();
-        Row tappedRow = null;
-        int distance = Integer.MAX_VALUE;
-        for (Text.TextBlock block : nearby) {
-            for (Text.Line line : block.getLines()) {
-                Rect b = line.getBoundingBox();
-                if (b == null) continue;
-                Row row = new Row(line.getText(), b, block, commentMetadata.contains(b));
-                if (block == hit && !row.metadata && !isUiText(row.text) && Math.abs(b.centerY() - y) < distance) {
-                    distance = Math.abs(b.centerY() - y);
-                    tappedRow = row;
+    private static byte[] fingerprint(Bitmap image) {
+        if (image.getConfig() != Bitmap.Config.ARGB_8888) return null;
+        try {
+            ByteBuffer bytes = ByteBuffer.allocate(image.getByteCount());
+            image.copyPixelsToBuffer(bytes);
+            return MessageDigest.getInstance("SHA-256").digest(bytes.array());
+        } catch (NoSuchAlgorithmException e) {
+            return null;
+        }
+    }
+
+    private static final class Snapshot {
+        final int width, height;
+        final long created = SystemClock.elapsedRealtime();
+        final byte[] digest;
+        final Text page;
+        final Set<Rect> metadata;
+        final List<Integer> dividers;
+
+        Snapshot(Bitmap image, byte[] digest, Text page, Set<Rect> metadata, List<Integer> dividers) {
+            width = image.getWidth();
+            height = image.getHeight();
+            this.digest = digest;
+            this.page = page;
+            this.metadata = metadata;
+            this.dividers = dividers;
+        }
+
+        boolean matches(Bitmap image, byte[] candidate) {
+            return width == image.getWidth() && height == image.getHeight()
+                    && SystemClock.elapsedRealtime() - created < SNAPSHOT_TTL_MS
+                    && Arrays.equals(digest, candidate);
+        }
+    }
+
+    private static List<Integer> horizontalDividers(Bitmap image) {
+        List<Integer> dividers = new ArrayList<>();
+        int width = image.getWidth(), height = image.getHeight();
+        if (width < 240 || height < 140) return dividers;
+        int samples = 20;
+        int[][] luma = new int[9][samples];
+        int[] row = new int[width];
+        for (int y = 0; y < height; y++) {
+            image.getPixels(row, 0, width, 0, y, width, 1);
+            for (int i = 0; i < samples; i++) {
+                int color = row[(i + 1) * width / (samples + 1)];
+                luma[y % 9][i] = (77 * (color >> 16 & 255) + 150 * (color >> 8 & 255) + 29 * (color & 255)) >> 8;
+            }
+            if (y < 8) continue;
+            int center = y - 4;
+            int[] before = luma[(y - 8) % 9], middle = luma[center % 9], after = luma[y % 9];
+            int support = 0, min = 255, max = 0;
+            for (int i = 0; i < samples; i++) {
+                int upper = before[i] - middle[i], lower = after[i] - middle[i];
+                if (Integer.signum(upper) == Integer.signum(lower) && Math.abs(upper) >= 7
+                        && Math.abs(lower) >= 7 && Math.abs(before[i] - after[i]) <= 8) {
+                    support++;
+                    min = Math.min(min, middle[i]);
+                    max = Math.max(max, middle[i]);
                 }
-                fragments.add(row);
+            }
+            if (support >= samples - 2 && max - min <= 12
+                    && (dividers.isEmpty() || center - dividers.get(dividers.size() - 1) > 6)) dividers.add(center);
+        }
+        return dividers;
+    }
+
+    private static Passage select(Text page, int x, int y, int tolerance, String source,
+                                  Set<Rect> metadata, int imageHeight, List<Integer> dividers, boolean collectCandidates) {
+        List<Hit> hits = new ArrayList<>();
+        List<OcrSegmenter.Box> boxes = new ArrayList<>();
+        collectLines(page, metadata, hits, boxes);
+        int tapped = OcrSegmenter.lineAt(boxes, x, y, tolerance);
+        if (tapped < 0) return null;
+        OcrSegmenter.Box anchor = boxes.get(tapped);
+        Hit hit = hits.get(tapped);
+        int top = 0, bottom = imageHeight;
+        boolean feed = !dividers.isEmpty() && OcrItem.hasFeedEvidence(boxes);
+        if (feed || dividers.size() >= 2) {
+            for (int divider : dividers) {
+                if (divider <= anchor.top) top = divider;
+                else if (divider >= anchor.bottom) { bottom = divider; break; }
             }
         }
-        if (tappedRow == null) return null;
-        fragments.sort(java.util.Comparator.comparingInt(row -> row.bounds.centerY()));
-        List<Row> lines = new ArrayList<>();
-        for (Row fragment : fragments) {
-            Row last = lines.isEmpty() ? null : lines.get(lines.size() - 1);
-            if (last != null && !last.metadata && !fragment.metadata && inlineNeighbors(last.bounds, fragment.bounds)) {
-                String joined = last.bounds.left <= fragment.bounds.left
-                        ? last.text + " " + fragment.text : fragment.text + " " + last.text;
-                Rect bounds = new Rect(last.bounds);
-                bounds.union(fragment.bounds);
-                Text.TextBlock block = last.block.getLines().size() >= fragment.block.getLines().size()
-                        ? last.block : fragment.block;
-                lines.set(lines.size() - 1, new Row(joined, bounds, block, false));
-            } else lines.add(fragment);
+        boolean limited = top > 0 || bottom < imageHeight;
+        List<OcrSegmenter.Box> visible = boxes;
+        if (limited) {
+            visible = new ArrayList<>();
+            for (OcrSegmenter.Box box : boxes) if (box.centerY() > top && box.centerY() < bottom) visible.add(box);
         }
-        int target = 0;
-        for (int i = 0; i < lines.size(); i++) {
-            if (lines.get(i).bounds.contains(tappedRow.bounds)) {
-                target = i;
-                break;
+        boolean boundedCard = top > 0 && bottom < imageHeight
+                && (feed || OcrItem.hasLeadingAuthor(visible, anchor, top));
+        List<OcrSegmenter.Box> body = OcrItem.at(visible, anchor, top, bottom, boundedCard);
+        if (body != null) {
+            OcrSegmenter.Result item = OcrSegmenter.segment(body, body.indexOf(anchor), true);
+            List<String> parts = new ArrayList<>();
+            for (List<OcrSegmenter.Box> paragraph : item.paragraphs) {
+                String text = format(paragraph);
+                if (!isUiText(text)) parts.add(text);
+            }
+            if (item.index >= 0 && !parts.isEmpty()) {
+                String text = android.text.TextUtils.join("\n\n", parts);
+                if (parts.size() == 1 && sourceMatches(source, text)) text = source.trim();
+                return new Passage(java.util.Collections.singletonList(text), 0);
             }
         }
-        int linePitch = typicalLinePitch(lines);
-        String original = originalParagraph(source, tappedRow.text);
+
+        Passage passage = paragraphAt(passageBlocks(page, hit.block, tolerance), hit, limited ? null : source,
+                metadata, top, bottom);
+        if (passage == null || limited || passage.paragraphs.size() > 1 || !collectCandidates
+                || (x >= anchor.left && x <= anchor.right
+                && y >= anchor.top && y <= anchor.bottom)) return passage;
+        return new Passage(passage.paragraphs, passage.index,
+                OcrCandidates.around(page, hit.block, x, y, tolerance, metadata));
+    }
+
+    private static boolean sourceMatches(String source, String recognized) {
+        if (source == null || source.length() > OcrSegmenter.MAX_PARAGRAPH_LENGTH
+                || source.indexOf('\n') >= 0 || source.indexOf('\r') >= 0 || isUiText(source)) return false;
+        String words = NON_WORD.matcher(recognized).replaceAll(" ").trim();
+        return !words.isEmpty() && words.equalsIgnoreCase(NON_WORD.matcher(source).replaceAll(" ").trim());
+    }
+
+    private static Passage paragraphAt(List<Text.TextBlock> nearby, Hit hit, String source,
+                                        Set<Rect> commentMetadata, int top, int bottom) {
+        List<OcrSegmenter.Box> boxes = new ArrayList<>();
+        int clickedLine = -1;
+        for (int blockIndex = 0; blockIndex < nearby.size(); blockIndex++) {
+            Text.TextBlock block = nearby.get(blockIndex);
+            List<Text.Line> lines = block.getLines();
+            for (int i = 0; i < lines.size(); i++) {
+                Text.Line line = lines.get(i);
+                Rect bounds = line.getBoundingBox();
+                if (bounds == null || bounds.centerY() <= top || bounds.centerY() >= bottom) continue;
+                String text = line.getText();
+                if (block == hit.block && i == hit.lineIndex) clickedLine = boxes.size();
+                boxes.add(box(text, bounds, blockIndex,
+                        excluded(text, bounds, commentMetadata)));
+            }
+        }
+
+        OcrSegmenter.Result segmented = OcrSegmenter.segment(boxes, clickedLine);
+        if (segmented.index < 0) return null;
+        String original = originalParagraph(source, boxes.get(clickedLine).text);
         List<String> paragraphs = new ArrayList<>();
         int selected = -1;
-        for (int start = 0; start < lines.size();) {
-            int end = start + 1;
-            int paragraphRight = lines.get(start).bounds.right;
-            while (end < lines.size()
-                    && sameParagraph(lines.get(end - 1), lines.get(end), paragraphRight, linePitch)) {
-                paragraphRight = Math.max(paragraphRight, lines.get(end).bounds.right);
-                end++;
+        for (int i = 0; i < segmented.paragraphs.size(); i++) {
+            String recognized = format(segmented.paragraphs.get(i));
+            boolean tapped = i == segmented.index;
+            String text = recognized;
+            if (tapped) {
+                if (sourceMatches(source, recognized)) text = source.trim();
+                else if (original != null && original.length() >= recognized.length()
+                        && original.length() <= OcrSegmenter.MAX_PARAGRAPH_LENGTH && !isUiText(original)) text = original;
             }
-            boolean tapped = target >= start && target < end;
-            String recognized = format(lines.subList(start, end));
-            String text = tapped && original != null && original.length() >= recognized.length()
-                    ? original : recognized;
-            if (!lines.get(start).metadata && !text.isEmpty() && !isUiText(text) && text.length() <= 6000) {
-                if (tapped) selected = paragraphs.size();
-                paragraphs.add(text);
-            }
-            start = end;
+            if (text.isEmpty() || isUiText(text) || text.length() > OcrSegmenter.MAX_PARAGRAPH_LENGTH) continue;
+            if (tapped) selected = paragraphs.size();
+            paragraphs.add(text);
         }
         return selected < 0 ? null : new Passage(paragraphs, selected);
     }
 
-    private static final class Row {
-        final String text;
-        final Rect bounds;
-        final Text.TextBlock block;
-        final boolean metadata;
-
-        Row(String text, Rect bounds, Text.TextBlock block, boolean metadata) {
-            this.text = text;
-            this.bounds = bounds;
-            this.block = block;
-            this.metadata = metadata;
-        }
+    private static OcrSegmenter.Box box(String text, Rect bounds, int block, boolean excluded) {
+        return new OcrSegmenter.Box(text, bounds.left, bounds.top, bounds.right, bounds.bottom, block, excluded);
     }
 
-    private static boolean inlineNeighbors(Rect a, Rect b) {
-        int height = Math.max(a.height(), b.height());
-        int gap = Math.max(a.left, b.left) - Math.min(a.right, b.right);
-        return gap >= 0 && gap <= height
-                && Math.abs(a.centerY() - b.centerY()) <= height * .35
-                && Math.min(a.height(), b.height()) * 2 >= height;
-    }
-
-    private static String format(List<Row> lines) {
+    private static String format(List<OcrSegmenter.Box> lines) {
         OcrParagraphs result = new OcrParagraphs();
-        for (Row line : lines) {
-            String words = line.text.trim();
-            if (!words.isEmpty()) result.append(words);
-        }
+        for (OcrSegmenter.Box line : lines) result.append(line.text);
         return result.toString();
     }
+
 
     static String originalParagraph(String source, String anchor) {
         if (source == null || anchor.trim().length() < 6 || !source.contains("\n")) return null;
@@ -208,41 +323,6 @@ final class PassageOcr {
             match = part.trim();
         }
         return match;
-    }
-
-    private static int typicalLinePitch(List<Row> lines) {
-        List<Integer> pitches = new ArrayList<>();
-        for (int i = 1; i < lines.size(); i++) {
-            Rect a = lines.get(i - 1).bounds, b = lines.get(i).bounds;
-            int pitch = b.centerY() - a.centerY();
-            int height = Math.max(a.height(), b.height());
-            if (Math.abs(a.left - b.left) <= height && pitch >= height && pitch <= 2.4 * height)
-                pitches.add(pitch);
-        }
-        pitches.sort(Integer::compare);
-        return pitches.size() >= 3 ? pitches.get(pitches.size() / 2) : 0;
-    }
-
-    private static boolean sameParagraph(Row previous, Row current, int paragraphRight, int linePitch) {
-        if (previous.metadata || current.metadata) return false;
-        Rect a = previous.bounds, b = current.bounds;
-        int height = Math.max(a.height(), b.height());
-        if (b.top < a.centerY()) return false;
-        // OCR box heights vary with glyphs. Use the page's line pitch for evenly spaced wraps.
-        boolean regularSpacing = linePitch > 0 && b.centerY() - a.centerY() <= linePitch * 1.22;
-        if (!regularSpacing && b.top - a.bottom > 0.8 * height) return false;
-        if (LIST_ITEM.matcher(current.text.trim()).matches() || isUiText(current.text) || isUiText(previous.text))
-            return false;
-        if (b.left - a.left > height) return false;
-        boolean terminal = SENTENCE_END.matcher(previous.text.trim()).find();
-        // Measure the current paragraph without letting another block widen it.
-        int shortGap = Math.max(2 * height, (paragraphRight - a.left) / 4);
-        if (previous.block == current.block) return !terminal || paragraphRight - a.right <= shortGap;
-
-        // Across OCR blocks, join only a likely wrapped line.
-        return !terminal && Math.abs(a.left - b.left) <= height / 2
-                && Math.min(a.height(), b.height()) * 3 >= 2 * height
-                && a.width() >= 4 * height && Math.max(paragraphRight, b.right) - a.right <= shortGap;
     }
 
     static boolean isUiText(String text) {
@@ -272,7 +352,9 @@ final class PassageOcr {
             Rect bounds = line.getBoundingBox();
             if (bounds == null || bounds.bottom < next.top || bounds.top > next.bottom) continue;
             for (Text.Line other : b.getLines()) {
-                if (other.getBoundingBox() != null && inlineNeighbors(bounds, other.getBoundingBox())) return true;
+                Rect nextBounds = other.getBoundingBox();
+                if (nextBounds != null && OcrSegmenter.sameVisualLine(
+                        box("", bounds, 0, false), box("", nextBounds, 1, false))) return true;
             }
         }
         return Math.abs(first.left - next.left) <= 2 * tolerance
@@ -280,23 +362,34 @@ final class PassageOcr {
                 && Math.min(h1, h2) * 3 >= 2 * Math.max(h1, h2);
     }
 
-    private static Text.TextBlock blockAt(Text page, int x, int y, int tolerance, Set<Rect> commentMetadata) {
-        Text.TextBlock selected = null;
-        long best = Long.MAX_VALUE;
-        for (Text.TextBlock block : page.getTextBlocks()) {
-            if (isUiText(block.getText())) continue;
-            for (Text.Line line : block.getLines()) {
-                Rect bounds = line.getBoundingBox();
-                if (bounds == null || commentMetadata.contains(bounds) || isUiText(line.getText())) continue;
-                long dx = Math.max(0, Math.max(bounds.left - x, x - bounds.right));
-                long dy = Math.max(0, Math.max(bounds.top - y, y - bounds.bottom));
-                long distance = dx * dx + dy * dy;
-                if (distance <= (long)tolerance * tolerance && distance < best) {
-                    selected = block;
-                    best = distance;
-                }
-            }
+    private static final class Hit {
+        final Text.TextBlock block;
+        final int lineIndex;
+
+        Hit(Text.TextBlock block, int lineIndex) {
+            this.block = block;
+            this.lineIndex = lineIndex;
         }
-        return selected;
+    }
+
+    private static boolean excluded(String text, Rect bounds, Set<Rect> metadata) {
+        return metadata.contains(bounds) || isUiText(text) || OcrItem.isSocialMarker(text.trim());
+    }
+
+    private static void collectLines(Text page, Set<Rect> commentMetadata, List<Hit> hits,
+                                     List<OcrSegmenter.Box> boxes) {
+        int blockIndex = 0;
+        for (Text.TextBlock block : page.getTextBlocks()) {
+            List<Text.Line> lines = block.getLines();
+            for (int i = 0; i < lines.size(); i++) {
+                Text.Line line = lines.get(i);
+                Rect bounds = line.getBoundingBox();
+                if (bounds == null) continue;
+                String text = line.getText();
+                boxes.add(box(text, bounds, blockIndex, excluded(text, bounds, commentMetadata)));
+                hits.add(new Hit(block, i));
+            }
+            blockIndex++;
+        }
     }
 }

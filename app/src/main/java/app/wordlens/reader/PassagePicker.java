@@ -1,6 +1,8 @@
 package app.wordlens.reader;
 
 import android.accessibilityservice.AccessibilityService;
+import android.app.Activity;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -8,6 +10,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -33,7 +36,6 @@ public final class PassagePicker extends AccessibilityService {
     private int sourceWindowId;
     private boolean youtube;
     private Completion selectionJob;
-    private final android.util.LruCache<String, OcrCandidates.Pick> filteredPassages = new android.util.LruCache<>(5);
     private TextView hint;
     private boolean diagnosticTap;
     private boolean recognizing;
@@ -42,7 +44,7 @@ public final class PassagePicker extends AccessibilityService {
     private static final String TAG = "WordLensTree";
     private static final String CHROME_ROLE = "AccessibilityNodeInfo.chromeRole";
     private static final int SWIPE_CANCEL_DP = 28;
-    private static final int OCR_CONTEXT_DP = 360;
+    private static final int OCR_CONTEXT_DP = 520;
     static final String OCR_ONLY = "picker_ocr_only";
     /** 各家的正文控件命名：tweet_text / post_body / status_content / note_text … */
     private static final java.util.regex.Pattern BODY_ID = java.util.regex.Pattern.compile(
@@ -55,6 +57,16 @@ public final class PassagePicker extends AccessibilityService {
     static boolean isChrome(String text) { return CHROME.matcher(text.trim()).matches(); }
 
     static boolean available() { return connected != null; }
+
+    static boolean openSettings(Activity host) {
+        try {
+            host.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return true;
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(host, R.string.picker_find, Toast.LENGTH_LONG).show();
+            return false;
+        }
+    }
 
     static boolean beginPicking() {
         if (connected == null) return false;
@@ -240,6 +252,10 @@ public final class PassagePicker extends AccessibilityService {
                 return;
             }
             AccessibilityNodeInfo hit = root == null ? null : nodeAt(root, x, y, 0);
+            if (Build.VERSION.SDK_INT >= 30 && root != null && usesVisibleItemBounds(root.getPackageName())) {
+                startOcr(root, x, y, hit == null ? null : textOf(hit), true);
+                return;
+            }
             String item = webListItemText(hit);
             if (item != null) {
                 showResult(item);
@@ -358,7 +374,6 @@ public final class PassagePicker extends AccessibilityService {
         Completion job = new Completion();
         selectionJob = job;
         recognizing = true;
-        retryHint(ui(R.string.picker_llm_filtering));
         main.removeCallbacks(timeout);
         main.postDelayed(timeout, 90000);
         new Thread(() -> {
@@ -368,21 +383,36 @@ public final class PassagePicker extends AccessibilityService {
                 account = Account.load(context);
                 if (account != null) {
                     TranslationLanguages languages = TranslationLanguages.load(context);
-                    String input = passage.candidates.input().toString();
-                    String key = account.base + "\n" + account.model + "\n" + languages.source + "\n"
-                            + languages.target + "\n" + input;
-                    result = filteredPassages.get(key);
+                    boolean includeTranslation = TranslationPreference.load(context).isDefault();
+                    Journal journal = Journal.get(context);
+                    int revision = journal.cacheRevision();
+                    List<String> key = passage.candidates.cacheKey(account, languages);
+                    key.add(Boolean.toString(includeTranslation));
+                    result = journal.recentSelection(key);
                     if (result == null) {
-                        result = passage.candidates.parse(job.selectAndTranslate(context, account, input, languages));
-                        filteredPassages.put(key, result);
-                        String source = languages.identifySource(context, result.text);
-                        Journal.get(context).save(account.base, account.model, result.text,
-                                LookupContent.Session.key(-1, false, false, result.text) + "/" + source + "/" + languages.target,
-                                result.translation, job);
+                        main.post(() -> {
+                            if (selectionJob == job && overlay == session) {
+                                retryHint(ui(includeTranslation ? R.string.picker_llm_filtering : R.string.picker_llm_selecting));
+                            }
+                        });
+                        String input = passage.candidates.input().toString();
+                        result = passage.candidates.parse(
+                                job.selectPassage(context, account, input, languages, includeTranslation), includeTranslation);
+                        journal.rememberSelection(key, result, revision);
+                        if (includeTranslation) {
+                            String source = languages.identifySource(context, result.text);
+                            journal.save(account.base, account.model, result.text,
+                                    LookupContent.Session.key(-1, false, false, result.text) + "/" + source + "/" + languages.target,
+                                    result.translation, job);
+                            journal.rememberResult(LookupContent.recentKey(account.base, account.model, languages,
+                                    result.text, -1, false, false, TranslationPreference.DEFAULT), result.translation, revision);
+                        } else {
+                            journal.recordUsage(account.base, account.model, job);
+                        }
                     }
                 }
             } catch (Exception e) {
-                if (result == null && account != null && (job.inputTokens >= 0 || job.outputTokens >= 0)) {
+                if (account != null && (job.inputTokens >= 0 || job.outputTokens >= 0)) {
                     try { Journal.get(context).recordUsage(account.base, account.model, job); }
                     catch (android.database.SQLException ignored) { }
                 }
@@ -413,18 +443,32 @@ public final class PassagePicker extends AccessibilityService {
         } else {
             hitBounds(root, x, y, crop, 0);
             // A span, link or inline control can have much smaller bounds than its text lines.
-            if (crop.height() < dp(112)) {
-                crop.top = Math.min(crop.top, y - dp(56));
-                crop.bottom = Math.max(crop.bottom, y + dp(56));
+            if (crop.height() < dp(240)) {
+                crop.top = Math.min(crop.top, y - dp(120));
+                crop.bottom = Math.max(crop.bottom, y + dp(120));
             }
-            if (crop.width() < dp(112)) {
-                crop.left = Math.min(crop.left, x - dp(56));
-                crop.right = Math.max(crop.right, x + dp(56));
+            if (crop.width() < window.width() * .6) {
+                crop.left = window.left;
+                crop.right = window.right;
             }
         }
         if (!crop.intersect(window) || !crop.contains(x, y)
                 || !excludeProtected(root, crop, x, y, 0)) return null;
         return crop;
+    }
+
+    private static boolean usesVisibleItemBounds(CharSequence packageName) {
+        if (packageName == null) return false;
+        switch (packageName.toString()) {
+            case "com.google.android.youtube":
+            case "com.twitter.android":
+            case "com.zhiliaoapp.musically":
+            case "com.ss.android.ugc.trill":
+            case "com.spotify.music":
+                return true;
+            default:
+                return false;
+        }
     }
 
     private void hitBounds(AccessibilityNodeInfo node, int x, int y, Rect best, int depth) {

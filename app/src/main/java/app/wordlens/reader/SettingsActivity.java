@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.text.InputType;
+import android.text.InputFilter;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.view.View;
@@ -77,7 +78,9 @@ public final class SettingsActivity extends Activity {
         ui = new AppUi(this);
         navigation = new AppNavigation(this, ui,
                 new int[]{R.string.nav_home, R.string.nav_history, R.string.nav_favorites, R.string.nav_settings},
-                new int[]{R.drawable.app_home, R.drawable.app_history, R.drawable.app_book, R.drawable.app_settings},
+                new int[]{R.drawable.app_home, R.drawable.nav_history, R.drawable.nav_words, R.drawable.app_settings},
+                new int[]{R.drawable.app_home_selected, R.drawable.nav_history,
+                        R.drawable.nav_words_selected, R.drawable.app_settings_selected},
                 index -> {
                     settingsFromHome = false;
                     exitToLookup = false;
@@ -210,10 +213,7 @@ public final class SettingsActivity extends Activity {
 
     private void createCapture(Panel panel) {
         ui.section(panel.body, R.string.picker_heading, 0);
-        pickerSettings = panel.action("", v -> {
-            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
-            catch (ActivityNotFoundException e) { Toast.makeText(this, R.string.picker_find, Toast.LENGTH_LONG).show(); }
-        });
+        pickerSettings = panel.action("", v -> PassagePicker.openSettings(this));
         panel.text(getString(R.string.picker_help), 14, false);
         SharedPreferences prefs = Account.prefs(this);
         ui.section(panel.body, R.string.capture_ocr, 20);
@@ -272,6 +272,9 @@ public final class SettingsActivity extends Activity {
     private void createLlm(Panel panel) {
         SharedPreferences prefs = Account.prefs(this);
         panel.text(getString(R.string.llm_help), 15, false);
+        TextView preference = ui.row(panel.body, getText(R.string.translation_preference),
+                preferenceSummary(TranslationPreference.load(this)), v -> showTranslationPreference());
+        refreshers.put(Screen.LLM, () -> preference.setText(preferenceSummary(TranslationPreference.load(this))));
         base = field(panel, getString(R.string.api_base), 101, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         base.setText(prefs.getString("base", Account.DEFAULT_BASE));
         model = field(panel, getString(R.string.model_name), 102, InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
@@ -283,6 +286,67 @@ public final class SettingsActivity extends Activity {
         ui.add(panel.body, ui.button(getText(R.string.save_settings), true, v -> save()), 16);
         status = panel.text("", 15, false);
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+    }
+
+    private CharSequence preferenceSummary(TranslationPreference preference) {
+        return preference.custom.isEmpty() ? getText(preference.style.label)
+                : getString(R.string.preference_summary_custom, getText(preference.style.label));
+    }
+
+    private void showTranslationPreference() {
+        TranslationPreference current = TranslationPreference.load(this);
+        TranslationPreference.Style[] styles = TranslationPreference.Style.values();
+        LinearLayout content = ui.column();
+        content.setPadding(ui.dp(24), ui.dp(4), ui.dp(24), ui.dp(10));
+        content.addView(ui.text(getText(R.string.preference_help), 14, ui.muted, false));
+
+        RadioGroup choices = new RadioGroup(this);
+        int[] ids = new int[styles.length];
+        for (int i = 0; i < styles.length; i++) {
+            RadioButton button = new RadioButton(this);
+            ids[i] = View.generateViewId();
+            button.setId(ids[i]);
+            button.setText(styles[i].label);
+            choices.addView(button);
+        }
+        choices.check(ids[current.style.ordinal()]);
+        ui.add(content, choices, 8);
+        TextView label = ui.text(getText(R.string.preference_custom), 14, ui.ink, true);
+        ui.add(content, label, 10);
+        EditText custom = new EditText(this);
+        custom.setId(View.generateViewId());
+        label.setLabelFor(custom.getId());
+        custom.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
+        custom.setMinLines(2);
+        custom.setMaxLines(4);
+        custom.setFilters(new InputFilter[]{new InputFilter.LengthFilter(TranslationPreference.MAX_LENGTH)});
+        custom.setHint(R.string.preference_example);
+        custom.setText(current.custom);
+        content.addView(custom);
+
+        android.widget.ScrollView scroll = new android.widget.ScrollView(this);
+        scroll.addView(content);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.translation_preference).setView(scroll)
+                .setNegativeButton(R.string.cancel, null)
+                .setNeutralButton(R.string.defaults, (d, which) -> savePreference(TranslationPreference.DEFAULT))
+                .setPositiveButton(R.string.save, (d, which) -> {
+                    int selected = choices.getCheckedRadioButtonId();
+                    TranslationPreference.Style style = current.style;
+                    for (int i = 0; i < ids.length; i++) {
+                        if (ids[i] == selected) style = styles[i];
+                    }
+                    savePreference(new TranslationPreference(style, custom.getText().toString()));
+                }).create();
+        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        dialog.show();
+    }
+
+    private void savePreference(TranslationPreference preference) {
+        preference.save(this);
+        refreshScreen();
+        if (getCallingActivity() != null) setResult(RESULT_OK);
     }
 
     private void createHelp(Panel panel) {

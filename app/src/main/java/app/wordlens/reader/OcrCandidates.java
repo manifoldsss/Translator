@@ -82,6 +82,18 @@ final class OcrCandidates {
         return new OcrCandidates(lines.subList(start, end), index - start, paragraphStart);
     }
 
+    List<String> cacheKey(Account account, TranslationLanguages languages) {
+        List<String> key = new ArrayList<>(lines.size() + 6);
+        key.add(account.base);
+        key.add(account.model);
+        key.add(languages.source);
+        key.add(languages.target);
+        key.add(Integer.toString(anchor));
+        key.add(Integer.toString(paragraphStart));
+        for (Text.Line line : lines) key.add(LookupContent.normalizeCacheText(line.getText()));
+        return key;
+    }
+
     JSONObject input() throws JSONException {
         JSONArray rows = new JSONArray();
         Rect origin = lines.get(anchor).getBoundingBox();
@@ -97,7 +109,7 @@ final class OcrCandidates {
         return input;
     }
 
-    Pick parse(String answer) throws JSONException {
+    Pick parse(String answer, boolean includeTranslation) throws JSONException {
         if (answer.startsWith("```") && answer.endsWith("```")) {
             int newline = answer.indexOf('\n');
             if (newline >= 0) answer = answer.substring(newline + 1, answer.length() - 3).trim();
@@ -112,7 +124,8 @@ final class OcrCandidates {
             JSONObject group = groups.getJSONObject(p);
             JSONArray ids = group.getJSONArray("line_ids");
             Object translated = group.opt("translation");
-            if (ids.length() == 0 || !(translated instanceof String) || ((String) translated).trim().isEmpty())
+            if (ids.length() == 0 || (includeTranslation
+                    && (!(translated instanceof String) || ((String) translated).trim().isEmpty())))
                 throw new JSONException("Empty paragraph");
             OcrParagraphs selected = new OcrParagraphs();
             for (int i = 0; i < ids.length(); i++) {
@@ -126,15 +139,15 @@ final class OcrCandidates {
                 containsAnchor |= id == anchor + 1;
                 selected.append(lines.get(id - 1).getText().trim());
             }
-            if (p > 0) {
-                text.append("\n\n");
-                translation.append("\n\n");
-            }
+            if (p > 0) text.append("\n\n");
             text.append(selected);
-            translation.append(((String) translated).trim());
+            if (includeTranslation) {
+                if (p > 0) translation.append("\n\n");
+                translation.append(((String) translated).trim());
+            }
         }
         if (!containsAnchor || translation.length() > 12000) throw new JSONException("Invalid selection result");
-        return new Pick(text.toString(), translation.toString());
+        return new Pick(text.toString(), includeTranslation ? translation.toString() : null);
     }
 
     static final class Pick {

@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
     <application android:label="@string/app_name" android:localeConfig="@xml/locales_config" android:allowBackup="false" android:usesCleartextTraffic="false" android:enableOnBackInvokedCallback="false"
+        android:icon="@mipmap/wordlens_launcher"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".SettingsActivity" android:exported="true" android:theme="@style/WordLensLaunchTheme"
             android:windowSoftInputMode="adjustResize|stateAlwaysHidden">
@@ -50,5 +51,6 @@
                 <data android:mimeType="text/plain"/>
             </intent-filter>
         </activity>
+        <activity android:name=".OcrDebugActivity" android:exported="true"/>
     </application>
 </manifest>

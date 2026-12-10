@@ -41,6 +41,7 @@ public class LookupActivity extends Activity {
     }
 
     final void showMessage(String message) { content.showMessage(message); }
+    final void showPickerHelp(int reason, Runnable openSettings) { content.showPickerHelp(reason, openSettings); }
     final void begin(CharSequence selected, boolean interrupted) { content.begin(selected, interrupted); }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {

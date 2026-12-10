@@ -24,7 +24,8 @@ final class CommentMetadata {
             for (Text.Line line : block.getLines()) {
                 if (line.getBoundingBox() == null) continue;
                 String text = line.getText().trim();
-                if (TITLE.matcher(text).matches() || REPLY.matcher(text).matches())
+                if (TITLE.matcher(text).matches() || REPLY.matcher(text).matches()
+                        || OcrItem.isCommentControl(text))
                     metadata.add(new Rect(line.getBoundingBox()));
                 else lines.add(line);
             }
@@ -41,9 +42,9 @@ final class CommentMetadata {
                 Text.Line body = lines.get(j);
                 Rect b = body.getBoundingBox();
                 if (b.top - a.bottom > 1.5 * a.height()) break;
-                if (b.top < a.centerY() || Math.abs(b.left - a.left) > a.height() / 2
+                if (b.top < a.centerY() || Math.abs(b.left - a.left) > .65 * Math.max(a.height(), b.height())
                         || PassageOcr.isUiText(body.getText())) continue;
-                if (b.height() >= a.height() * 1.10 && contrast(image, a) + 45 <= contrast(image, b)) {
+                if (b.height() >= a.height() && contrast(image, a) + 45 <= contrast(image, b)) {
                     metadata.add(new Rect(a));
                 }
                 break;

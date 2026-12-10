@@ -7,6 +7,7 @@ import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.Typeface;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.IBinder;
@@ -24,6 +25,8 @@ public final class BubbleService extends Service {
     private WindowManager.LayoutParams position;
     private TextView ball;
     private ValueAnimator snapAnimation;
+    private boolean confirmingClose;
+    private int closeInset;
     private static final String STOP = "stop";
     private static final int EDGE_GAP_DP = 12;
     /** 闲置时半透明，按住时恢复不透明。 */
@@ -55,7 +58,7 @@ public final class BubbleService extends Service {
             Context language = AppLanguage.context(this);
             startForeground(41, notification(language));
             windows = getSystemService(WindowManager.class);
-            int size = Math.round(44 * getResources().getDisplayMetrics().density);
+            int size = dp(44);
             int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                     : WindowManager.LayoutParams.TYPE_PHONE;
             position = new WindowManager.LayoutParams(size, size, type,
@@ -63,22 +66,16 @@ public final class BubbleService extends Service {
                     PixelFormat.TRANSLUCENT);
             position.gravity = Gravity.TOP | Gravity.LEFT;
             ball = new TextView(this);
-            ball.setTextSize(19);
-            ball.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
             ball.setGravity(Gravity.CENTER);
-            ball.setTextColor(0xffffffff);
             updateLabel(language);
-            GradientDrawable bg = new GradientDrawable();
-            bg.setShape(GradientDrawable.OVAL);
-            bg.setColor(Panel.TEAL);
-            bg.setStroke(Math.max(1, size / 28), 0xffb8d5c9);
-            ball.setBackground(bg);
             ball.setAlpha(IDLE_ALPHA);
             restorePosition();
             ball.setOnClickListener(v -> {
+                if (confirmingClose) {
+                    stopSelf();
+                    return;
+                }
                 if (PassagePicker.beginPicking()) return;
-                Toast.makeText(this, ui(R.string.picker_disconnected),
-                        Toast.LENGTH_LONG).show();
                 int[] xy = new int[2];
                 ball.getLocationOnScreen(xy);
                 Intent lookup = new Intent(this, ClipboardLookupActivity.class)
@@ -86,32 +83,53 @@ public final class BubbleService extends Service {
                 lookup.setSourceBounds(new Rect(xy[0], xy[1], xy[0]+size, xy[1]+size));
                 startActivity(lookup);
             });
+            ball.setOnLongClickListener(v -> {
+                setCloseConfirmation(true);
+                return true;
+            });
             ball.setOnTouchListener(new View.OnTouchListener() {
                 float downX, downY;
                 int x, y;
                 boolean dragged;
                 public boolean onTouch(View v, MotionEvent e) {
                     switch (e.getActionMasked()) {
+                        case MotionEvent.ACTION_OUTSIDE:
+                            setCloseConfirmation(false);
+                            return true;
                         case MotionEvent.ACTION_DOWN:
                             cancelSnap();
-                            downX=e.getRawX(); downY=e.getRawY(); x=position.x; y=position.y;
-                            dragged=false; v.setAlpha(1f); return true;
+                            downX=e.getRawX(); downY=e.getRawY(); x=position.x+closeInset; y=position.y;
+                            dragged=false;
+                            v.setAlpha(1f);
+                            return v.onTouchEvent(e);
                         case MotionEvent.ACTION_MOVE:
                             int dx=Math.round(e.getRawX()-downX), dy=Math.round(e.getRawY()-downY);
-                            if (!dragged && Math.hypot(dx,dy) < ViewConfiguration.get(v.getContext()).getScaledTouchSlop()) return true;
-                            dragged=true;
+                            if (!dragged) {
+                                if (Math.hypot(dx, dy) < ViewConfiguration.get(v.getContext()).getScaledTouchSlop()) {
+                                    return v.onTouchEvent(e);
+                                }
+                                dragged = true;
+                                setCloseConfirmation(false);
+                                v.setAlpha(1f);
+                                // End the view's press gesture as soon as dragging starts.
+                                MotionEvent cancel = MotionEvent.obtain(e);
+                                cancel.setAction(MotionEvent.ACTION_CANCEL);
+                                v.onTouchEvent(cancel);
+                                cancel.recycle();
+                            }
                             position.x=clamp(x+dx, maxX()); position.y=clamp(y+dy, maxY());
                             windows.updateViewLayout(ball, position);
                             return true;
                         case MotionEvent.ACTION_UP:
-                            v.setAlpha(IDLE_ALPHA);
-                            if (dragged || position.x != edgeX(position.x >= maxX() / 2f)) snapToEdge();
-                            if (!dragged) v.performClick();
-                            return true;
+                            v.setAlpha(confirmingClose ? 1f : IDLE_ALPHA);
+                            if (!confirmingClose && (dragged || position.x != edgeX(position.x >= maxX() / 2f))) {
+                                snapToEdge();
+                            }
+                            return dragged || v.onTouchEvent(e);
                         case MotionEvent.ACTION_CANCEL:
-                            v.setAlpha(IDLE_ALPHA);
-                            snapToEdge();
-                            return true;
+                            v.setAlpha(confirmingClose ? 1f : IDLE_ALPHA);
+                            if (!confirmingClose) snapToEdge();
+                            return dragged || v.onTouchEvent(e);
                         default: return true;
                     }
                 }
@@ -131,12 +149,63 @@ public final class BubbleService extends Service {
         if (service == null) return;
         Context language = AppLanguage.context(service);
         service.updateLabel(language);
+        service.windows.updateViewLayout(service.ball, service.position);
         service.getSystemService(NotificationManager.class).notify(41, service.notification(language));
     }
 
     private void updateLabel(Context language) {
-        ball.setText(language.getText(R.string.bubble_glyph));
-        ball.setContentDescription(language.getText(R.string.bubble_drag));
+        int anchor = position.x + closeInset;
+        GradientDrawable background = new GradientDrawable();
+        ball.setContentDescription(language.getText(confirmingClose ? R.string.bubble_close : R.string.bubble_drag));
+        if (confirmingClose) {
+            String label = language.getString(R.string.close);
+            int ink = language.getColor(R.color.app_on_primary);
+            ball.setText(label);
+            ball.setTextSize(13);
+            ball.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
+            ball.setTextColor(ink);
+            ball.setSingleLine(true);
+            Drawable icon = language.getDrawable(R.drawable.card_close).mutate();
+            icon.setTint(ink);
+            icon.setBounds(0, 0, dp(20), dp(20));
+            ball.setCompoundDrawablesRelative(icon, null, null, null);
+            ball.setCompoundDrawablePadding(dp(6));
+            int contentWidth = dp(20) + dp(6) + (int) Math.ceil(ball.getPaint().measureText(label));
+            position.width = Math.min(metrics().widthPixels, Math.max(dp(88), contentWidth + dp(22)));
+            int padding = Math.max(0, (position.width - contentWidth) / 2);
+            ball.setPaddingRelative(padding, 0, padding, 0);
+            int expansion = position.width - position.height;
+            boolean dockRight = anchor >= (metrics().widthPixels - position.height) / 2f;
+            position.x = clamp(anchor - (dockRight ? expansion : 0), maxX());
+            background.setCornerRadius(position.height / 2f);
+            background.setColor(language.getColor(R.color.app_primary));
+        } else {
+            ball.setText(language.getText(R.string.bubble_glyph));
+            ball.setTextSize(19);
+            ball.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+            ball.setTextColor(0xffffffff);
+            ball.setCompoundDrawablesRelative(null, null, null, null);
+            ball.setPadding(0, 0, 0, 0);
+            position.width = position.height;
+            position.x = clamp(anchor, maxX());
+            background.setShape(GradientDrawable.OVAL);
+            background.setColor(Panel.TEAL);
+            background.setStroke(Math.max(1, position.height / 28), 0xffb8d5c9);
+        }
+        closeInset = confirmingClose ? anchor - position.x : 0;
+        ball.setBackground(background);
+    }
+
+    private void setCloseConfirmation(boolean confirm) {
+        if (confirmingClose == confirm) return;
+        if (confirm) cancelSnap();
+        confirmingClose = confirm;
+        updateLabel(AppLanguage.context(this));
+        ball.setAlpha(confirm ? 1f : IDLE_ALPHA);
+        // Observe outside taps during confirmation while the underlying app receives the gesture.
+        if (confirm) position.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+        else position.flags &= ~WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+        windows.updateViewLayout(ball, position);
     }
 
     static void showBall(boolean show) {
@@ -145,6 +214,7 @@ public final class BubbleService extends Service {
     private void signal() { sendBroadcast(new Intent(CHANGED).setPackage(getPackageName())); }
     private int clamp(int n, int max) { return Math.max(0, Math.min(n, max)); }
     private DisplayMetrics metrics() { return getResources().getDisplayMetrics(); }
+    private int dp(int value) { return Math.round(value * metrics().density); }
     private int maxX() { return Math.max(0, metrics().widthPixels-position.width); }
     private int maxY() { return Math.max(0, metrics().heightPixels-position.height); }
 
@@ -188,10 +258,10 @@ public final class BubbleService extends Service {
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         if (active == this) {
-            refreshLanguage();
             cancelSnap();
+            setCloseConfirmation(false);
             restorePosition();
-            windows.updateViewLayout(ball, position);
+            refreshLanguage();
         }
     }
     @Override public void onDestroy() {

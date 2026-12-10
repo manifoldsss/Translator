@@ -1,4 +1,5 @@
 <resources>
+    <color name="wordlens_icon_background">#176B53</color>
     <color name="app_surface">#F5FAF7</color>
     <color name="app_card">#FFFFFF</color>
     <color name="app_container">#EAF3EE</color>

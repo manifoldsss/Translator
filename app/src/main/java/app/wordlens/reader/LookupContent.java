@@ -1,5 +1,6 @@
 package app.wordlens.reader;
 
+import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 import android.content.res.ColorStateList;
@@ -16,11 +17,14 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.EditText;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.regex.Pattern;
 
 final class LookupContent {
+    private static final Pattern HORIZONTAL_SPACE = Pattern.compile("[\\p{Zs}\\t]+");
     private final Panel panel;
     private final Runnable openSettings;
     Session session;
@@ -28,6 +32,19 @@ final class LookupContent {
     LookupContent(Panel panel, Runnable openSettings) {
         this.panel = panel;
         this.openSettings = openSettings;
+    }
+
+    static String normalizeCacheText(String text) {
+        return HORIZONTAL_SPACE.matcher(text.replace("\r\n", "\n")).replaceAll(" ").trim();
+    }
+
+    static List<String> recentKey(String base, String model, TranslationLanguages languages,
+                                  String text, int offset, boolean study, boolean google,
+                                  TranslationPreference preference) {
+        String normalizedText = normalizeCacheText(text);
+        int normalizedOffset = offset < 0 ? offset : normalizeCacheText(text.substring(0, offset)).length();
+        return Arrays.asList(base, model, languages.source, languages.target, normalizedText,
+                Session.key(normalizedOffset, study, google, normalizedText) + preference.cacheSuffix);
     }
 
     // Keep only this popup's results in memory. Rotation reattaches the view to the same request.
@@ -38,10 +55,15 @@ final class LookupContent {
         final Handler main = new Handler(Looper.getMainLooper());
         LookupContent view;
         Object pending;
+        boolean requesting;
+        String preview;
+        TextView previewView;
         boolean google;
         boolean awaitingConfirmation;
         boolean singleWordPassage;
         boolean retryAfterTruncation;
+        boolean useDefaultPreference;
+        TranslationPreference preference = TranslationPreference.DEFAULT;
         TranslationLanguages languages;
         String error;
         int offset;
@@ -62,12 +84,19 @@ final class LookupContent {
             String version = google ? "/v4" : offset < 0 && text.indexOf('\n') >= 0 ? "/v6" : "/v5";
             return offset + "/" + (study ? "study" : "brief") + version;
         }
-        String key() { return key(offset, study, google, selection.text); }
+        TranslationPreference effectivePreference() {
+            return offset < 0 && !google && !useDefaultPreference ? preference : TranslationPreference.DEFAULT;
+        }
+
+        String key() { return key(offset, study, google, selection.text) + effectivePreference().cacheSuffix; }
         String resultKey() { return (google ? "google/" : "llm/") + key(); }
 
         void cancel() {
             if (pending instanceof Completion) ((Completion) pending).cancel();
             pending = null;
+            requesting = false;
+            preview = null;
+            previewView = null;
         }
 
         void fetch(Account account) {
@@ -80,14 +109,31 @@ final class LookupContent {
             boolean detailed = study;
             boolean retryLonger = retryAfterTruncation;
             TranslationLanguages languagePair = languages;
-            Completion request = google ? null : new Completion();
-            Object job = google ? new Object() : request;
+            TranslationPreference selectedPreference = effectivePreference();
             String base = google ? GoogleOffline.CACHE_ID : account.base;
             String model = google ? GoogleOffline.NAME : account.model;
-            Journal journal = Journal.get(view.panel.host);
+            Context context = view.panel.host;
+            Journal journal = Journal.get(context);
+            List<String> recentKey = recentKey(base, model, languagePair, selection.text, start, detailed, google,
+                    selectedPreference);
+            String recent = journal.recentResult(recentKey);
+            if (recent != null) {
+                results.put(resultKey, recent);
+                view.draw();
+                return;
+            }
+            int revision = journal.cacheRevision();
+            Completion request = google ? null : new Completion();
+            Object job = google ? new Object() : request;
             pending = job;
+            Completion.Preview progress = start < 0 && !google ? text -> main.post(() -> {
+                if (pending != job) return;
+                preview = text;
+                if (view == null || draft != null) return;
+                if (previewView == null) view.draw();
+                else previewView.setText(text);
+            }) : null;
             view.draw();
-            android.content.Context context = view.panel.host;
             new Thread(() -> {
                 String answer = null, problem = null;
                 boolean truncated = false;
@@ -97,16 +143,23 @@ final class LookupContent {
                     String cacheKey = key + "/" + source + "/" + target;
                     answer = journal.cached(base, model, selection.text, cacheKey);
                     if (answer == null) {
+                        main.post(() -> {
+                            if (pending != job) return;
+                            requesting = true;
+                            if (view != null && draft == null) view.draw();
+                        });
                         if (request == null) {
                             answer = GoogleOffline.translate(context,
                                     start < 0 ? selection.text : selection.wordAt(start), source, target);
                         } else {
                             try {
-                                answer = request.run(context, account, selection, start, detailed, source, target, retryLonger);
+                                answer = request.run(context, account, selection, start, detailed, source, target,
+                                        retryLonger, selectedPreference, progress);
                             } catch (Completion.TruncatedResponse first) {
                                 if (start < 0 || retryLonger) throw first;
                                 recordTruncatedUsage(journal, base, model, request);
-                                answer = request.run(context, account, selection, start, detailed, source, target, true);
+                                answer = request.run(context, account, selection, start, detailed, source, target,
+                                        true, selectedPreference, null);
                             }
                         }
                         if (answer == null || answer.trim().isEmpty()) {
@@ -116,6 +169,7 @@ final class LookupContent {
                             journal.save(base, model, selection.text, cacheKey, answer, request);
                         }
                     }
+                    if (answer != null) journal.rememberResult(recentKey, answer, revision);
                 }
                 catch (Completion.TruncatedResponse e) {
                     truncated = true;
@@ -133,6 +187,9 @@ final class LookupContent {
                 main.post(() -> {
                     if (pending != job) return;
                     pending = null;
+                    requesting = false;
+                    preview = null;
+                    previewView = null;
                     if (value != null) results.put(resultKey, value);
                     error = failure;
                     retryAfterTruncation = wasTruncated;
@@ -150,6 +207,24 @@ final class LookupContent {
     final void showMessage(String message) {
         panel.clearLookupContent();
         panel.text(message, 16, false);
+    }
+
+    void showPickerHelp(int reason, Runnable openSettings) {
+        showMessage(panel.host.getString(R.string.picker_card_disabled));
+        TextView link = panel.text(panel.host.getString(R.string.picker_enable), 15, true);
+        link.setMinHeight(panel.dp(48));
+        link.setGravity(Gravity.CENTER_VERTICAL);
+        link.setPaintFlags(link.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+        link.setOnClickListener(v -> openSettings.run());
+        link.setFocusable(true);
+        panel.bindLookupColors(colors -> {
+            link.setTextColor(colors.primary);
+            link.setBackground(colors.interactive(android.graphics.Color.TRANSPARENT, 12));
+        });
+        int fallbackMessage = reason == R.string.clipboard_empty || reason == R.string.clipboard_no_text
+                ? R.string.picker_card_copy_option : reason;
+        TextView fallback = panel.text(panel.host.getString(fallbackMessage), 14, false);
+        panel.bindLookupColors(colors -> fallback.setTextColor(colors.muted));
     }
 
     final void begin(CharSequence selected, boolean interrupted) {
@@ -179,9 +254,10 @@ final class LookupContent {
         session = new Session(paragraphs, position);
         session.google = GoogleOffline.selected(panel.host);
         session.languages = TranslationLanguages.load(panel.host);
+        session.preference = TranslationPreference.load(panel.host);
         session.view = this;
         session.awaitingConfirmation = confirm;
-        if (translation != null && !session.google) {
+        if (translation != null && !session.google && session.preference.isDefault()) {
             session.singleWordPassage = session.selection.singleWord >= 0;
             session.offset = -1;
             session.results.put(session.resultKey(), translation);
@@ -203,6 +279,7 @@ final class LookupContent {
             session.study = false;
         }
         session.languages = languages;
+        if (!session.google && session.offset < 0) session.preference = TranslationPreference.load(panel.host);
         if (session.google) {
             session.fetch(null);
             return;
@@ -226,6 +303,7 @@ final class LookupContent {
 
     private void draw() {
         panel.clearLookupContent();
+        session.previewView = null;
         Selection sel = session.selection;
         if (session.awaitingConfirmation) {
             panel.readingBack.setVisibility(View.GONE);
@@ -270,8 +348,13 @@ final class LookupContent {
         }
         if (session.study) panel.text(panel.host.getString(R.string.study), 16, true);
         String output = session.results.get(session.resultKey());
-        if (output == null && session.error == null && session.pending != null) {
-            int message = session.google ? R.string.offline_working
+        boolean detecting = session.pending != null && !session.requesting
+                && TranslationLanguages.AUTO.equals(session.languages.source);
+        if (output == null && session.error == null && session.preview != null) {
+            session.previewView = panel.text(session.preview, 16, false);
+        } else if (output == null && session.error == null && (session.requesting || detecting)) {
+            int message = detecting ? R.string.detecting_source
+                    : session.google ? R.string.offline_working
                     : session.study ? R.string.study_working : R.string.looking_up;
             LinearLayout waiting = new LinearLayout(panel.host);
             waiting.setGravity(Gravity.CENTER_VERTICAL);
@@ -321,6 +404,13 @@ final class LookupContent {
             session.retryAfterTruncation = false;
             fetch();
         });
+        if (!session.effectivePreference().isDefault() && (output != null || session.error != null)) {
+            panel.lookupTool(tools, R.string.preference_retry_default, v -> {
+                session.useDefaultPreference = true;
+                session.retryAfterTruncation = false;
+                fetch();
+            });
+        }
         if (session.offset < 0) {
             LinearLayout neighbors = new LinearLayout(panel.host);
             if (session.paragraph > 0)
@@ -400,6 +490,7 @@ final class LookupContent {
         session.study = false;
         session.readingPosition = 0;
         session.retryAfterTruncation = false;
+        session.useDefaultPreference = false;
         session.results.clear();
         fetch();
     }
@@ -424,6 +515,7 @@ final class LookupContent {
             boolean google = GoogleOffline.selected(panel.host);
             if (session.google != google) session.study = false;
             session.google = google;
+            session.useDefaultPreference = false;
             session.results.clear();
             fetch();
         }
@@ -432,6 +524,7 @@ final class LookupContent {
     void detach(boolean cancel) {
         if (session != null) {
             session.view = null;
+            session.previewView = null;
             if (cancel) session.cancel();
         }
     }

@@ -36,6 +36,7 @@
     <string name="picker_llm_filter">"边界不清时用 LLM（试验）"</string>
     <string name="picker_llm_filter_help">"点到文字时直接翻译。点在相邻文字块之间时，才把附近少量 OCR 文字和位置发给 LLM 判断。"</string>
     <string name="picker_llm_filtering">"正在筛选正文并翻译…"</string>
+    <string name="picker_llm_selecting">"正在筛选正文…"</string>
     <string name="picker_llm_local">"LLM 未能确认原文范围。可以用本地选出的原文翻译。"</string>
     <string name="video_card_title">"句中词翻译卡"</string>
     <string name="picker_description">"点悬浮球后，再点要翻译的正文。句中词读取所点位置的文字，并发给你配置的翻译服务。"</string>
@@ -53,7 +54,8 @@
     <string name="bubble_open">"开启悬浮球"</string>
     <string name="bubble_glyph">"译"</string>
     <string name="bubble_drag">"翻译，拖动后自动贴边"</string>
-    <string name="picker_disconnected">"点选服务已被系统关闭（更新应用后常见），请到设置里重新开启"</string>
+    <string name="picker_card_disabled">"点选服务未开启。在系统无障碍设置中开启「句中词 · 点选正文」，就能直接点正文翻译。"</string>
+    <string name="picker_card_copy_option">"也可以在原应用复制文字，再点悬浮球翻译。"</string>
     <string name="bubble_failed">"悬浮球未能显示，请检查悬浮窗权限。"</string>
     <string name="bubble_help">"点「译」翻译剪贴板。开启下方的点选服务后，可以直接点帖子或评论正文。"</string>
     <string name="picker_heading">"点选正文"</string>
@@ -69,6 +71,15 @@
     <string name="translation_packs">"Google 离线翻译包"</string>
     <string name="ocr_packs">"截图识字语言包"</string>
     <string name="llm_setup">"LLM 配置"</string>
+    <string name="translation_preference">"翻译偏好"</string>
+    <string name="preference_natural">"自然"</string>
+    <string name="preference_literal">"偏直译"</string>
+    <string name="preference_terms">"保留术语"</string>
+    <string name="preference_custom">"补充偏好（可选）"</string>
+    <string name="preference_example">"例如：保留游戏角色英文名，评论译得口语一点。"</string>
+    <string name="preference_help">"仅用于整段 LLM 翻译。补充偏好最多 200 字，会随原文发给你配置的服务。"</string>
+    <string name="preference_summary_custom">"%1$s · 已填写补充偏好"</string>
+    <string name="preference_retry_default">"用默认偏好重译"</string>
     <string name="llm_help">"填写兼容 Chat Completions 的服务。使用 LLM 时，选中的文字会发送给此服务。"</string>
     <string name="api_base">"API 根地址"</string>
     <string name="model_name">"模型名称"</string>
@@ -190,6 +201,7 @@
     <string name="card_title">"句中词 · 翻译卡片"</string>
     <string name="card_failed">"卡片未能显示。可重试或选剪贴板。"</string>
     <string name="source_undetected">"无法确定原文语言，请在翻译设置里手动选择。"</string>
+    <string name="detecting_source">"正在识别原文语言…"</string>
     <string name="auto_detect">"自动识别"</string>
     <string name="simplified_chinese">"简体中文"</string>
     <string name="unsupported_offline_source">"Google 离线暂不支持此原文语言，请换成 LLM 或手动选择。"</string>

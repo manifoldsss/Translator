@@ -36,6 +36,7 @@
     <string name="picker_llm_filter">"Use LLM for ambiguous text picks (experimental)"</string>
     <string name="picker_llm_filter_help">"A tap on text translates directly. A tap between nearby OCR text blocks can send a few nearby lines and their positions to the LLM to resolve the selection."</string>
     <string name="picker_llm_filtering">"Selecting and translating text…"</string>
+    <string name="picker_llm_selecting">"Selecting text…"</string>
     <string name="picker_llm_local">"The LLM could not confirm the text selection. You can translate the text selected on the device."</string>
     <string name="video_card_title">"WordLens translation card"</string>
     <string name="picker_description">"Tap the floating button, then tap the text to translate. The app reads the selected area and uses your chosen translation engine."</string>
@@ -53,7 +54,8 @@
     <string name="bubble_open">"Turn on floating button"</string>
     <string name="bubble_glyph">"Aa"</string>
     <string name="bubble_drag">"Translate. Drag to move and snap to an edge."</string>
-    <string name="picker_disconnected">"Tap to translate is disabled. Turn it back on in Settings."</string>
+    <string name="picker_card_disabled">"Tap to translate is off. Enable WordLens in Accessibility settings to tap text directly."</string>
+    <string name="picker_card_copy_option">"You can also copy text in the original app and tap the floating button again."</string>
     <string name="bubble_failed">"Could not show the floating button. Check the overlay permission."</string>
     <string name="bubble_help">"Tap the floating button to translate clipboard text. Enable Tap to translate below to select text in posts or comments."</string>
     <string name="picker_heading">"Tap to translate"</string>
@@ -69,6 +71,15 @@
     <string name="translation_packs">"Google offline language packs"</string>
     <string name="ocr_packs">"Screen OCR language packs"</string>
     <string name="llm_setup">"LLM configuration"</string>
+    <string name="translation_preference">"Translation preferences"</string>
+    <string name="preference_natural">"Natural"</string>
+    <string name="preference_literal">"More literal"</string>
+    <string name="preference_terms">"Keep technical terms"</string>
+    <string name="preference_custom">"Style note (optional)"</string>
+    <string name="preference_example">"For example, keep character names in English and use a casual tone for comments."</string>
+    <string name="preference_help">"Applies to full passages translated by the LLM. A style note of up to 200 characters is sent with the source text to your provider."</string>
+    <string name="preference_summary_custom">"%1$s · Style note added"</string>
+    <string name="preference_retry_default">"Translate with defaults"</string>
     <string name="llm_help">"Enter a Chat Completions-compatible service. The LLM engine sends selected text to this service."</string>
     <string name="api_base">"API base URL"</string>
     <string name="model_name">"Model name"</string>
@@ -190,6 +201,7 @@
     <string name="card_title">"WordLens · Translation"</string>
     <string name="card_failed">"Could not show the card. Try again or use the clipboard."</string>
     <string name="source_undetected">"Could not detect the source language. Select it in Settings."</string>
+    <string name="detecting_source">"Detecting source language…"</string>
     <string name="auto_detect">"Auto-detect"</string>
     <string name="simplified_chinese">"Simplified Chinese"</string>
     <string name="unsupported_offline_source">"Google offline does not support this source language. Use the LLM or select the language manually."</string>
