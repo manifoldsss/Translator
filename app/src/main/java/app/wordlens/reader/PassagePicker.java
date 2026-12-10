@@ -3,11 +3,13 @@ package app.wordlens.reader;
 import android.accessibilityservice.AccessibilityService;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
@@ -59,10 +61,27 @@ public final class PassagePicker extends AccessibilityService {
     static boolean available() { return connected != null; }
 
     static boolean openSettings(Activity host) {
+        String service = new ComponentName(host, PassagePicker.class).flattenToString();
+        // The detail action is restricted on some Android builds.
+        Intent details = new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                .putExtra(Intent.EXTRA_COMPONENT_NAME, service);
         try {
-            host.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            host.startActivity(details);
             return true;
-        } catch (ActivityNotFoundException e) {
+        } catch (ActivityNotFoundException | SecurityException ignored) { }
+
+        // Settings can use the preference key to locate and highlight the service row.
+        String preferenceKey = ":settings:fragment_args_key";
+        Bundle arguments = new Bundle();
+        arguments.putString(preferenceKey, service);
+        Intent accessibility = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .putExtra(preferenceKey, service)
+                .putExtra(":settings:show_fragment_args", arguments);
+        try {
+            host.startActivity(accessibility);
+            Toast.makeText(host, R.string.picker_find, Toast.LENGTH_LONG).show();
+            return true;
+        } catch (ActivityNotFoundException | SecurityException e) {
             Toast.makeText(host, R.string.picker_find, Toast.LENGTH_LONG).show();
             return false;
         }

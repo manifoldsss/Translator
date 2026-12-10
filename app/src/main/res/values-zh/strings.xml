@@ -60,7 +60,7 @@
     <string name="bubble_help">"点「译」翻译剪贴板。开启下方的点选服务后，可以直接点帖子或评论正文。"</string>
     <string name="picker_heading">"点选正文"</string>
     <string name="picker_help">"在系统无障碍设置中开启「句中词 · 点选正文」。之后点悬浮球，再点正文，所点文字会发给你的翻译服务。"</string>
-    <string name="picker_find">"请在系统无障碍设置中找到「句中词 · 点选正文」。"</string>
+    <string name="picker_find">"在「已下载的应用」或「已安装的服务」里找到「句中词 · 点选正文」。"</string>
     <string name="picker_ocr_only">"仅 OCR（试验）"</string>
     <string name="picker_ocr_only_help">"用截图识别点选位置附近的文字。截图仍需点选服务，支持 Android 11 及以上。"</string>
     <string name="engine_heading">"翻译引擎"</string>

@@ -384,10 +384,11 @@ final class LookupContent {
             panel.action(actions,panel.host.getString(R.string.translation_settings), v -> openSettings.run());
             panel.action(actions,panel.host.getString(R.string.retry), v -> fetch());
         } else if (!session.google && session.offset >= 0 && output != null) {
-            panel.action(actions,session.study ? panel.host.getString(R.string.brief_meaning) : panel.host.getString(R.string.study), v -> select(session.offset, !session.study));
+            int label = session.study ? R.string.brief_meaning : R.string.study;
+            panel.lookupWordAction(actions, panel.host.getString(label), v -> select(session.offset, !session.study));
         }
         if (session.offset >= 0 && output != null) {
-            panel.action(actions, panel.host.getString(R.string.save_word), v -> {
+            panel.lookupWordAction(actions, panel.host.getString(R.string.save_word), v -> {
                 Journal.get(panel.host).favorite(sel.wordAt(session.offset), sel.text, session.offset, output,
                         session.google ? GoogleOffline.NAME : "LLM", session.languages.target);
                 ((android.widget.Button) v).setText(panel.host.getString(R.string.word_saved));

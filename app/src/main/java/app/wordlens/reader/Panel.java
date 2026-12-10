@@ -1,8 +1,11 @@
 package app.wordlens.reader;
 
+import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -140,6 +143,14 @@ final class Panel {
     }
 
     Button action(LinearLayout parent, String label, View.OnClickListener listener) {
+        return action(parent, label, listener, false);
+    }
+
+    Button lookupWordAction(LinearLayout parent, String label, View.OnClickListener listener) {
+        return action(parent, label, listener, true);
+    }
+
+    private Button action(LinearLayout parent, String label, View.OnClickListener listener, boolean wordAction) {
         if (app != null) {
             Button button = app.button(label, false, listener);
             button.setGravity(android.view.Gravity.START | android.view.Gravity.CENTER_VERTICAL);
@@ -149,7 +160,6 @@ final class Panel {
         Button b = new Button(host, null, android.R.attr.borderlessButtonStyle);
         b.setAllCaps(false);
         b.setText(label);
-        bindLookupColors(colors -> b.setTextColor(colors.primary));
         b.setOnClickListener(listener);
         if (parent != body) {
             b.setTextSize(14);
@@ -157,7 +167,25 @@ final class Panel {
             b.setMinimumWidth(0);
             b.setPadding(dp(8), 0, dp(8), 0);
         }
-        parent.addView(b);
+        Drawable defaultBackground = b.getBackground();
+        bindLookupColors(colors -> {
+            int nightMode = colors.context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+            boolean emphasize = wordAction && nightMode == Configuration.UI_MODE_NIGHT_YES;
+            b.setTextColor(emphasize ? colors.onPrimaryContainer : colors.primary);
+            if (wordAction) {
+                b.setBackground(emphasize
+                        ? new InsetDrawable(colors.interactive(colors.primaryContainer, 24), 0, dp(5), 0, dp(5))
+                        : defaultBackground);
+                b.setPaddingRelative(dp(10), 0, dp(10), 0);
+            }
+        });
+        if (wordAction) {
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
+            if (parent.getChildCount() > 0) params.setMarginStart(dp(6));
+            parent.addView(b, params);
+        } else {
+            parent.addView(b);
+        }
         return b;
     }
 }
