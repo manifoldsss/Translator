@@ -3,9 +3,7 @@ package app.wordlens.reader;
 import android.content.res.Configuration;
 import android.graphics.Typeface;
 import android.graphics.Color;
-import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
@@ -167,25 +165,12 @@ final class Panel {
             b.setMinimumWidth(0);
             b.setPadding(dp(8), 0, dp(8), 0);
         }
-        Drawable defaultBackground = b.getBackground();
         bindLookupColors(colors -> {
             int nightMode = colors.context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
             boolean emphasize = wordAction && nightMode == Configuration.UI_MODE_NIGHT_YES;
             b.setTextColor(emphasize ? colors.onPrimaryContainer : colors.primary);
-            if (wordAction) {
-                b.setBackground(emphasize
-                        ? new InsetDrawable(colors.interactive(colors.primaryContainer, 24), 0, dp(5), 0, dp(5))
-                        : defaultBackground);
-                b.setPaddingRelative(dp(10), 0, dp(10), 0);
-            }
         });
-        if (wordAction) {
-            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-2, -2);
-            if (parent.getChildCount() > 0) params.setMarginStart(dp(6));
-            parent.addView(b, params);
-        } else {
-            parent.addView(b);
-        }
+        parent.addView(b);
         return b;
     }
 }
