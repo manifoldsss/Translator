@@ -1,0 +1,7 @@
+source 'https://cdn.cocoapods.org/'
+platform :ios, '27.0'
+install! 'cocoapods', :deterministic_uuids => true
+target 'WordLens' do
+  use_frameworks! :linkage => :static
+  pod 'GoogleMLKit/Translate', '8.0.0'
+end

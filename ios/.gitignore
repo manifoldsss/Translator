@@ -6,3 +6,4 @@ xcuserdata/
 Pods/
 *.xcworkspace/
 .swiftpm/
+*.xcodeproj/

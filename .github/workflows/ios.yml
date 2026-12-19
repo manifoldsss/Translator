@@ -33,4 +33,6 @@ jobs:
           set -o pipefail
           command -v xcodegen || brew install xcodegen
           xcodegen generate
-          xcodebuild -project WordLens.xcodeproj -scheme WordLens -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build -quiet
+          command -v pod || brew install cocoapods
+          pod install
+          xcodebuild -workspace WordLens.xcworkspace -scheme WordLens -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build -quiet
