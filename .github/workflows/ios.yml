@@ -26,8 +26,6 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          find "$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer/Library/Xcode/Templates" -iname '*translat*' -print || true
-          grep -ri 'translation-ui-provider\|translationuiprovider\|com.apple.translation' "$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer/Library/Xcode/Templates" | head -20 || true
           swift test
       - name: Build unsigned iPhone and iPad app
         if: "!cancelled()"
@@ -37,4 +35,10 @@ jobs:
           xcodegen generate
           command -v pod || brew install cocoapods
           pod install
-          xcodebuild -workspace WordLens.xcworkspace -scheme WordLens -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build -quiet
+          cat Podfile.lock
+          xcodebuild -workspace WordLens.xcworkspace -scheme WordLens -derivedDataPath "$RUNNER_TEMP/WordLens" -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build -quiet
+          app="$RUNNER_TEMP/WordLens/Build/Products/Debug-iphoneos/WordLens.app"
+          find "$app" -name '*.appex'
+          test -f "$app/WordLens"
+          test -f "$app/PlugIns/WordLensShare.appex/WordLensShare"
+          test -f "$app/Extensions/WordLensTranslator.appex/WordLensTranslator"

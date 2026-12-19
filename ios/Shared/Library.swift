@@ -152,17 +152,7 @@ extension Preferences {
                 resumeAt[route] = nil
                 let entry = Entry(query, route: route, key: key, output: answer.text)
                 db.insert(entry)
-                if !engine.offline {
-                    let name = entry.engine
-                    let meters = try db.fetch(FetchDescriptor<Meter>(predicate: #Predicate { $0.name == name }))
-                    let meter = meters.first ?? Meter(name: name)
-                    if meters.isEmpty { db.insert(meter) }
-                    meter.input += answer.input
-                    meter.output += answer.output
-                    if engine == .api {
-                        meter.cost += (Double(answer.input) * provider.inputPrice + Double(answer.output) * provider.outputPrice) / 1_000_000
-                    }
-                }
+                if !engine.offline { try meter(answer, route, provider) }
                 try trim()
                 return ResultCard(entry: entry, engine: engine, backup: index > 0, cached: false)
             } catch {
@@ -182,6 +172,32 @@ extension Preferences {
             }
         }
         throw failure
+    }
+
+    private func meter(_ answer: Answer, _ route: Route, _ provider: Provider) throws {
+        let name = route.engine.rawValue + " · " + route.model + (route.base.isEmpty ? "" : " · " + route.base)
+        let meters = try db.fetch(FetchDescriptor<Meter>(predicate: #Predicate { $0.name == name }))
+        let meter = meters.first ?? Meter(name: name)
+        if meters.isEmpty { db.insert(meter) }
+        meter.input += answer.input
+        meter.output += answer.output
+        if route.engine == .api {
+            meter.cost += (Double(answer.input) * provider.inputPrice + Double(answer.output) * provider.outputPrice) / 1_000_000
+        }
+    }
+
+    func suggest(_ request: Correction, for query: Reading) async throws -> Set<Int> {
+        let engine = prefs.engine, provider = prefs.main
+        guard !engine.offline else { throw ServiceIssue.setup }
+        let route = Route(engine: engine, model: engine == .plan ? prefs.planModel : provider.model,
+                          base: engine == .api ? provider.base : "")
+        let token: String
+        if engine == .plan { token = try await Plan.shared.access() }
+        else { token = String(decoding: Vault.read(provider.id.uuidString) ?? Data(), as: UTF8.self) }
+        let answer = try await LLM.run(query, route: route, key: token, correction: request) { _ in }
+        try meter(answer, route, provider)
+        try db.save()
+        return try request.validate(answer.text)
     }
 
     private func trim() throws {

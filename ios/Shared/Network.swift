@@ -21,20 +21,24 @@ enum LLM {
         }
     }
 
-    static func run(_ query: Reading, route: Route, key: String, preview: @escaping Preview) async throws -> Answer {
+    static func run(_ query: Reading, route: Route, key: String, correction: Correction? = nil, preview: @escaping Preview) async throws -> Answer {
         guard !key.isEmpty, !route.model.isEmpty else { throw ServiceIssue.setup }
         let plan = route.engine == .plan
         let endpoint = plan ? URL(string: Plan.api + "/responses") : Provider(base: route.base).endpoint
         guard let endpoint else { throw ServiceIssue.setup }
-        let input = ["role": "user", "content": try query.payload()]
+        let instructions = correction == nil ? query.instructions : Correction.instructions
+        let content: String
+        if let correction { content = String(decoding: try JSONEncoder().encode(correction), as: UTF8.self) }
+        else { content = try query.payload() }
+        let input = ["role": "user", "content": content]
         var body: [String: Any] = ["model": route.model, "stream": true]
         if plan {
-            body["instructions"] = query.instructions
+            body["instructions"] = instructions
             body["input"] = [input]
             body["store"] = false
             if let effort = effort(route.model, detailed: query.mode == .examples) { body["reasoning"] = ["effort": effort] }
         } else {
-            body["messages"] = [["role": "system", "content": query.instructions], input]
+            body["messages"] = [["role": "system", "content": instructions], input]
             body["temperature"] = 0.2
             body["max_tokens"] = query.budget
             body["stream_options"] = ["include_usage": true]

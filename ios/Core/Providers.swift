@@ -9,8 +9,8 @@ struct Provider: Codable, Equatable, Identifiable {
     var id = UUID()
     var base = "https://api.openai.com/v1"
     var model = ""
-    var inputPrice = 0.0
-    var outputPrice = 0.0
+    var inputPrice = 2.0
+    var outputPrice = 8.0
     var endpoint: URL? {
         guard let url = URL(string: base), url.scheme == "https", url.host != nil, url.user == nil,
               url.password == nil, url.query == nil, url.fragment == nil else { return nil }

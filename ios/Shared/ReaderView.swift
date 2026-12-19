@@ -22,6 +22,8 @@ struct ReaderView: View {
     @State private var error: String?
     @State private var draft: String?
     @State private var correction = false
+    @State private var anchor: Int?
+    @State private var checking = false
     @State private var selected: Set<Int> = []
     @State private var override: Engine?
     @State private var retry = UUID()
@@ -137,11 +139,20 @@ struct ReaderView: View {
                         }
                     } else if let i = page.hit(point, tolerance: 10 / scale) {
                         choose(i)
+                        anchor = page.items[i].lines.min {
+                            abs($0.rect.midY - point.y) < abs($1.rect.midY - point.y)
+                        }?.id
                     } else { error = String(localized: "Tap closer to the text.") }
                 }
                 .position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
-            if let page {
+            if correction, !store.prefs.engine.offline {
+                Button("Check selection with AI", systemImage: "wand.and.stars") { checking = true }
+                    .disabled(checking)
+                Text("Only after a tap. The current online provider receives nearby lines.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if checking { ProgressView() }
+            } else if let page {
                 Menu("Recognized paragraphs", systemImage: "list.bullet") {
                     ForEach(page.items.indices, id: \.self) { i in
                         Button(String(page.items[i].text.prefix(60))) { choose(i) }
@@ -149,6 +160,18 @@ struct ReaderView: View {
                 }.disabled(correction)
             }
         }.padding(12)
+        .task(id: checking) {
+            guard checking else { return }
+            defer { checking = false }
+            guard let page, let anchor, let beforeCorrection,
+                  let request = Correction(page: page, anchor: anchor) else { return }
+            do {
+                let ids = try await store.suggest(request, for: beforeCorrection)
+                guard !Task.isCancelled && correction else { return }
+                selected = ids
+                error = nil
+            } catch { if !Task.isCancelled { self.error = message(error) } }
+        }
     }
 
     private var highlights: [TextLine] {
@@ -168,12 +191,14 @@ struct ReaderView: View {
     @State private var beforeCorrection: Reading?
     @State private var previousLines: Set<Int> = []
     private func restore() {
+        checking = false
         selected = previousLines
         query = beforeCorrection
     }
 
     private func applySelected() {
         guard let page else { return }
+        checking = false
         let groups = page.items.flatMap(\.groups).map { $0.filter { selected.contains($0.id) } }.filter { !$0.isEmpty }
         let extra = page.excluded.filter { selected.contains($0.id) }.map { [$0] }
         let joined = (groups + extra).sorted { $0[0].rect.midY < $1[0].rect.midY }
@@ -184,6 +209,7 @@ struct ReaderView: View {
     private func choose(_ i: Int) {
         guard let page, page.items.indices.contains(i) else { return }
         index = i
+        anchor = page.items[i].id
         error = nil
         correction = false
         selected = Set(page.items[i].lines.map(\.id))
@@ -208,7 +234,7 @@ struct ReaderView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     if let word = q.word {
                         if q.source == "en" {
-                            Pronunciation(word: word, online: !(override ?? store.prefs.engine).offline)
+                            Pronunciation(word: word, online: !(override ?? historyEngine ?? store.prefs.engine).offline)
                         } else { Text(word).font(.title.bold()) }
                         if q.mode == .examples { Text("More examples").font(.headline).foregroundStyle(tint) }
                     } else {
@@ -240,6 +266,11 @@ struct ReaderView: View {
                 }.padding(20).frame(maxWidth: 680, alignment: .leading)
             }.frame(maxWidth: .infinity)
         }
+    }
+
+    private var historyEngine: Engine? {
+        guard let data = input.existing?.key else { return nil }
+        return (try? JSONDecoder().decode(CacheKey.self, from: data))?.route.engine
     }
 
     @ViewBuilder private func actions(_ q: Reading) -> some View {
