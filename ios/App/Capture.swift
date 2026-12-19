@@ -14,10 +14,14 @@ private final class LatestFrame: NSObject, SCStreamOutput, @unchecked Sendable {
         lock.withLock { buffer = pixels }
     }
 
-    func image() -> CGImage? {
+    func snapshot() async -> CGImage? {
+        // Pin the current frame before yielding. The next callback can already
+        // contain our own window when returning from the background.
         guard let pixels = lock.withLock({ buffer }) else { return nil }
-        let input = CIImage(cvPixelBuffer: pixels)
-        return renderer.createCGImage(input, from: input.extent)
+        return await Task.detached(priority: .userInitiated) { [renderer] in
+            let input = CIImage(cvPixelBuffer: pixels)
+            return renderer.createCGImage(input, from: input.extent)
+        }.value
     }
 }
 
@@ -58,7 +62,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, @unchecked Sendable {
     func snapshot() async -> CGImage? {
         let id = attempt
         guard let frames else { return nil }
-        let image = await Task.detached(priority: .userInitiated) { frames.image() }.value
+        let image = await frames.snapshot()
         return id == attempt ? image : nil
     }
 

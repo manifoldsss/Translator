@@ -1,7 +1,6 @@
 import SwiftUI
 import SwiftData
 import NaturalLanguage
-import Translation
 
 @Model final class Entry {
     var date: Date
@@ -132,9 +131,10 @@ extension Preferences {
             var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.key == key })
             request.fetchLimit = 1
             if !refresh, let entry = try db.fetch(request).first {
+                let wasRecent = entry.recent
                 entry.date = Date()
                 entry.recent = true
-                try trim()
+                if wasRecent { try db.save() } else { try trim() }
                 return ResultCard(entry: entry, engine: engine, backup: index > 0, cached: true)
             }
             if index == 0 && routes.count > 1 && !retryPrimary && (resumeAt[route] ?? .distantPast) > Date() { continue }
@@ -202,9 +202,11 @@ extension Preferences {
     }
 
     private func trim() throws {
-        var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.recent },
-                                             sortBy: [SortDescriptor(\.date, order: .reverse)])
-        request.fetchOffset = 100
-        try clear(db.fetch(request), favorites: false)
+        // SwiftData may merge pending inserts after applying fetchOffset. Slice the
+        // final sorted result so a new entry cannot be returned as its own eviction.
+        let request = FetchDescriptor<Entry>(predicate: #Predicate { $0.recent },
+                                              sortBy: [SortDescriptor(\.date, order: .reverse)])
+        let overflow = try db.fetch(request).dropFirst(100)
+        try clear(Array(overflow), favorites: false)
     }
 }

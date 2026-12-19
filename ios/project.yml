@@ -57,8 +57,19 @@ targets:
         CODE_SIGN_ENTITLEMENTS: Extension.entitlements
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
+  ReaderTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [PlatformTests]
+    dependencies:
+      - target: WordLens
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.wordlens.reader.tests
 schemes:
   WordLens:
     build:
       targets:
         WordLens: all
+    test:
+      targets: [ReaderTests]

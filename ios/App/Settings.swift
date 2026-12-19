@@ -1,7 +1,9 @@
 import SwiftUI
 import Translation
+#if canImport(MLKitTranslate)
 import MLKitTranslate
 import MLKitCommon
+#endif
 
 struct SettingsView: View {
     @EnvironmentObject private var store: Library
@@ -136,11 +138,13 @@ private struct LanguagePacks: View {
                 if !appleStatus.isEmpty { Text(appleStatus) }
                 Text("For automatic detection, prepare each language pair manually. Manage Apple downloads in system settings.").font(.footnote)
             }
+            #if canImport(MLKitTranslate)
             Section("Google Translate") {
                 ForEach(Preferences.languages.filter { $0 != "en" && $0 != "zh-Hant" }, id: \.self) { code in
                     if let lang = try? Offline.language(code) { GooglePack(code: code, language: lang) }
                 }
             }
+            #endif
         }.navigationTitle("Offline languages")
         .translationTask(config) { session in
             do {
@@ -152,6 +156,7 @@ private struct LanguagePacks: View {
     }
 }
 
+#if canImport(MLKitTranslate)
 private struct GooglePack: View {
     let code: String
     let language: TranslateLanguage
@@ -200,3 +205,4 @@ private struct GooglePack: View {
         if !success { failure = String(localized: "Download failed. Check Wi-Fi.") }
     }
 }
+#endif

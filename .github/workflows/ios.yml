@@ -12,6 +12,21 @@ concurrency:
   group: ios-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  core:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Test segmentation, Vision, storage and services
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          swift test
   verify:
     runs-on: xcode-27
     timeout-minutes: 20
@@ -22,14 +37,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Test portable code
-        run: |
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
-          xcrun simctl list runtimes
-          swift test
       - name: Build unsigned iPhone and iPad app
-        if: "!cancelled()"
         run: |
           set -o pipefail
           command -v xcodegen || brew install xcodegen
@@ -42,3 +50,27 @@ jobs:
           test -f "$app/WordLens"
           test -f "$app/PlugIns/WordLensShare.appex/WordLensShare"
           test -f "$app/Extensions/WordLensTranslator.appex/WordLensTranslator"
+          plutil -extract UIDeviceFamily json -o - "$app/Info.plist" | grep -F '[1,2]'
+          test -s "$app/uk-recordings.tsv"
+  ipad:
+    runs-on: xcode-27
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Run reader tests on iPad Simulator without device-only Google binaries
+        run: |
+          set -o pipefail
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          print(next(d["udid"] for runtime, items in devices.items()
+                     if runtime.endswith("iOS-27-1") or runtime.endswith("iOS-27-0")
+                     for d in items if d["name"].startswith("iPad")))')
+          xcodebuild -project WordLens.xcodeproj -scheme WordLens -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO test -quiet

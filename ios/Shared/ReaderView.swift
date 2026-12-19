@@ -13,7 +13,8 @@ struct ReaderInput: Identifiable {
 struct ReaderView: View {
     let input: ReaderInput
     @EnvironmentObject private var store: Library
-    @Environment(\.horizontalSizeClass) private var size
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @State private var zoomCommand = 0
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @State private var page: Page?
@@ -36,18 +37,23 @@ struct ReaderView: View {
 
     var body: some View {
         NavigationStack {
-            Group {
-                if let draft { editor(draft) }
-                else if let image = shownImage, size == .regular && query != nil {
-                    HStack(spacing: 0) {
-                        canvas(image)
-                        Divider()
-                        details.frame(width: 370)
+            GeometryReader { geo in
+                let wide = geo.size.width >= 740 && !typeSize.isAccessibilitySize
+                HStack(spacing: 0) {
+                    if let draft { editor(draft) }
+                    else {
+                        if let image = shownImage, query == nil || wide {
+                            canvas(image)
+                            if query != nil { Divider() }
+                        }
+                        if query != nil {
+                            details.frame(width: shownImage != nil && wide ? min(540, geo.size.width * 0.46) : nil)
+                        } else if shownImage == nil {
+                            if let error { Text(error) }
+                            else { ProgressView() }
+                        }
                     }
-                } else if query != nil { details }
-                else if let image = shownImage { canvas(image) }
-                else if let error { Text(error) }
-                else { ProgressView() }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             .navigationTitle(correction ? "Adjust selection" : "WordLens")
             .navigationBarTitleDisplayMode(.inline)
@@ -67,7 +73,7 @@ struct ReaderView: View {
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
                     if correction {
-                        Button("Translate") { applySelected() }.disabled(selected.isEmpty)
+                        Button("Translate") { applySelected() }.disabled(selected.isEmpty || checking)
                     } else if query == nil && input.image != nil {
                         Button("Rotate", systemImage: "rotate.right") { orientation = (orientation + 1) % 4 }
                     }
@@ -87,6 +93,9 @@ struct ReaderView: View {
         if let saved = input.saved { query = saved; return }
         if let text = input.text { read(text); return }
         guard let image = input.image else { return }
+        selected.removeAll()
+        index = nil
+        anchor = nil
         page = nil
         error = nil
         let turn = orientation
@@ -105,48 +114,23 @@ struct ReaderView: View {
             guard !Task.isCancelled else { return }
             page = parsed
             if parsed.items.isEmpty { error = String(localized: "No readable text. Try rotating the image.") }
-        } catch { self.error = error.localizedDescription }
+        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
     }
 
     private func canvas(_ image: CGImage) -> some View {
         VStack(spacing: 6) {
-            if let error { Text(error).foregroundStyle(.secondary).font(.callout) }
-            else if page == nil { ProgressView("Recognizing text…") }
-            else { Text(correction ? "Tap lines to add or remove them." : "Tap a paragraph or comment.").font(.callout).foregroundStyle(.secondary) }
-            GeometryReader { geo in
-                let scale = min(geo.size.width / CGFloat(image.width), geo.size.height / CGFloat(image.height))
-                let w = CGFloat(image.width) * scale
-                let h = CGFloat(image.height) * scale
-                ZStack(alignment: .topLeading) {
-                    Image(decorative: image, scale: 1).resizable().frame(width: w, height: h)
-                    ForEach(highlights) { line in
-                        let active = selected.contains(line.id)
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(active ? tint.opacity(0.24) : Color.clear)
-                            .stroke(tint.opacity(active ? 0.8 : 0.35), lineWidth: 1)
-                            .frame(width: line.rect.width * scale, height: line.rect.height * scale)
-                            .offset(x: line.rect.minX * scale, y: line.rect.minY * scale)
-                    }
+            HStack {
+                Group {
+                    if let error { Text(error).foregroundStyle(.secondary).font(.callout) }
+                    else if page == nil { ProgressView("Recognizing text…") }
+                    else { Text(correction ? "Tap lines to add or remove them." : "Tap a paragraph or comment.").font(.callout).foregroundStyle(.secondary) }
                 }
-                .frame(width: w, height: h)
-                .contentShape(Rectangle())
-                .onTapGesture { p in
-                    guard scale > 0, let page else { return }
-                    let point = CGPoint(x: p.x / scale, y: p.y / scale)
-                    if correction {
-                        let choices = highlights.filter { $0.rect.insetBy(dx: -4 / scale, dy: -5 / scale).contains(point) }
-                        if let hit = choices.min(by: { abs($0.rect.midY - point.y) < abs($1.rect.midY - point.y) }) {
-                            if !selected.insert(hit.id).inserted { selected.remove(hit.id) }
-                        }
-                    } else if let i = page.hit(point, tolerance: 10 / scale) {
-                        choose(i)
-                        anchor = page.items[i].lines.min {
-                            abs($0.rect.midY - point.y) < abs($1.rect.midY - point.y)
-                        }?.id
-                    } else { error = String(localized: "Tap closer to the text.") }
-                }
-                .position(x: geo.size.width / 2, y: geo.size.height / 2)
+                Spacer()
+                Button("Zoom or fit", systemImage: "magnifyingglass") { zoomCommand += 1 }
+                    .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
             }
+            ImageCanvas(image: image, lines: highlights, selected: selected, tint: tint,
+                        zoomCommand: zoomCommand, onPick: pick)
             if correction, !store.prefs.engine.offline {
                 Button("Check selection with AI", systemImage: "wand.and.stars") { checking = true }
                     .disabled(checking)
@@ -173,6 +157,23 @@ struct ReaderView: View {
                 error = nil
             } catch { if !Task.isCancelled { self.error = message(error) } }
         }
+    }
+
+    private func pick(_ point: CGPoint, scale: CGFloat) {
+        guard let page else { return }
+        if correction {
+            guard !checking else { return }
+            let choices = highlights.filter { $0.rect.insetBy(dx: -4 / scale, dy: -5 / scale).contains(point) }
+            if let hit = choices.min(by: { abs($0.rect.midY - point.y) < abs($1.rect.midY - point.y) }) {
+                if !selected.insert(hit.id).inserted { selected.remove(hit.id) }
+                error = nil
+            }
+        } else if let i = page.hit(point, tolerance: 10 / scale) {
+            choose(i)
+            anchor = page.items[i].lines.min {
+                abs($0.rect.midY - point.y) < abs($1.rect.midY - point.y)
+            }?.id
+        } else { error = String(localized: "Tap closer to the text.") }
     }
 
     private var highlights: [TextLine] {
@@ -219,7 +220,7 @@ struct ReaderView: View {
 
     private func read(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty else { error = String(localized: "Share text or a screenshot."); return }
         let word = WordTokens.single(text)
         change(text, word, word == nil ? .passage : .dictionary)
     }
@@ -267,7 +268,7 @@ struct ReaderView: View {
                         }.font(.subheadline)
                     }
                 }.padding(20).frame(maxWidth: 680, alignment: .leading)
-            }.frame(maxWidth: .infinity)
+            }.frame(maxWidth: .infinity).id(q)
         }
     }
 

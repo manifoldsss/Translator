@@ -59,18 +59,13 @@ struct Workspace: View {
                 input = ReaderInput(image: picture)
             } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
         }
-        .dropDestination(for: String.self) { items, _ in
-            guard input == nil, let value = items.first, !value.isEmpty else { return false }
-            input = ReaderInput(text: value)
-            return true
-        }
         .onChange(of: phase) { _, new in
             if new == .active { store.prefs = Library.load() }
             guard capture.running else { return }
             if new == .background {
                 away = true
                 last = nil
-            } else if away && new == .inactive {
+            } else if away && (new == .inactive || new == .active) {
                 // Snapshot on return, before the reader covers the target application.
                 away = false
                 Task {
@@ -124,7 +119,10 @@ private struct Home: View {
                             }
                             Button("Capture now", systemImage: "camera.viewfinder") {
                                 Task {
-                                    if let image = await capture.snapshot() { input = ReaderInput(image: image) }
+                                    if let image = await capture.snapshot() {
+                                        capture.issue = nil
+                                        input = ReaderInput(image: image)
+                                    }
                                     else { capture.issue = String(localized: "No frame yet. Try again.") }
                                 }
                             }.buttonStyle(.bordered)
@@ -161,6 +159,12 @@ private struct Home: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(22).frame(maxWidth: 690)
             }.navigationTitle("WordLens").scrollDismissesKeyboard(.interactively)
+            .dropDestination(for: String.self) { items, _ in
+                guard input == nil, let value = items.first, !value.isEmpty else { return false }
+                text = value
+                editing = true
+                return true
+            }
         }
     }
 }

@@ -13,8 +13,9 @@ struct Archive: View {
     init(favorites: Bool, input: Binding<ReaderInput?>) {
         self.favorites = favorites
         _input = input
-        _entries = Query(filter: #Predicate<Entry> { favorites ? $0.saved : $0.recent },
-                         sort: \Entry.date, order: .reverse)
+        let saved = #Predicate<Entry> { $0.saved }
+        let recent = #Predicate<Entry> { $0.recent }
+        _entries = Query(filter: favorites ? saved : recent, sort: \Entry.date, order: .reverse)
     }
 
     var body: some View {

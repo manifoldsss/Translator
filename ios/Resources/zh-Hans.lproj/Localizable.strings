@@ -99,6 +99,7 @@
 "Original" = "原文";
 "Image" = "图片";
 "Rotate" = "旋转";
+"Zoom or fit" = "放大或还原";
 "Close" = "关闭";
 "No readable text. Try rotating the image." = "未识别到正文，可尝试旋转图片。";
 "Recognizing text…" = "正在识别文字…";
