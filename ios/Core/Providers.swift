@@ -59,6 +59,7 @@ struct Answer {
 }
 
 enum ServiceIssue: Error, Equatable {
+    case unsupportedPair
     case unavailable(Int, TimeInterval?), rejected(Int), invalid, truncated, setup, missingPack, login, incomplete, mainAppRequired
 }
 

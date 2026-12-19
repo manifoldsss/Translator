@@ -26,6 +26,7 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          xcrun simctl list runtimes
           swift test
       - name: Build unsigned iPhone and iPad app
         if: "!cancelled()"

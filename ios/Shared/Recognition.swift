@@ -1,4 +1,6 @@
-import UIKit
+import ImageIO
+import CoreGraphics
+import Foundation
 import Vision
 
 enum Recognition {

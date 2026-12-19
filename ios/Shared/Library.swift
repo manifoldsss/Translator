@@ -82,15 +82,26 @@ extension Preferences {
               let stored = try? JSONDecoder().decode(Preferences.self, from: data) else { return Preferences() }
         return stored
     }
-    @Published var prefs = Library.load() {
-        didSet { if let data = try? JSONEncoder().encode(prefs) { Vault.defaults.set(data, forKey: "reader") } }
+    @Published var prefs: Preferences {
+        didSet {
+            if persistSettings, prefs != oldValue, let data = try? JSONEncoder().encode(prefs) {
+                Vault.defaults.set(data, forKey: "reader")
+            }
+        }
     }
     let container: ModelContainer
+    private let persistSettings: Bool
     private var db: ModelContext { container.mainContext }
     private var resumeAt: [Route: Date] = [:]
+    typealias Operation = (Reading, Route, Provider, @escaping LLM.Preview) async throws -> Answer
+    private let translate: Operation
 
-    init() throws {
-        let config = ModelConfiguration(groupContainer: .identifier(Vault.group), cloudKitDatabase: .none)
+    init(inMemory: Bool = false, translate: @escaping Operation = TranslationService.translate) throws {
+        self.translate = translate
+        persistSettings = !inMemory
+        prefs = inMemory ? Preferences() : Self.load()
+        let config = inMemory ? ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none) :
+            ModelConfiguration(groupContainer: .identifier(Vault.group), cloudKitDatabase: .none)
         container = try ModelContainer(for: Entry.self, Meter.self, configurations: config)
     }
 
@@ -102,7 +113,7 @@ extension Preferences {
         try db.save()
     }
 
-    func perform(_ query: Reading, force: Engine? = nil, retryPrimary: Bool = false,
+    func perform(_ query: Reading, force: Engine? = nil, refresh: Bool = false, retryPrimary: Bool = false,
                  preview: @escaping LLM.Preview) async throws -> ResultCard {
         let settings = prefs
         let primary = force ?? settings.engine
@@ -120,7 +131,7 @@ extension Preferences {
             let key = try CacheKey(query: query, route: route).bytes()
             var request = FetchDescriptor<Entry>(predicate: #Predicate { $0.key == key })
             request.fetchLimit = 1
-            if let entry = try db.fetch(request).first {
+            if !refresh, let entry = try db.fetch(request).first {
                 entry.date = Date()
                 entry.recent = true
                 try trim()
@@ -128,30 +139,22 @@ extension Preferences {
             }
             if index == 0 && routes.count > 1 && !retryPrimary && (resumeAt[route] ?? .distantPast) > Date() { continue }
             do {
-                let answer: Answer
-                if engine.offline {
-                    let input = query.word ?? query.text
-                    if engine == .apple {
-                        let source = Locale.Language(identifier: query.source)
-                        let target = Locale.Language(identifier: query.target)
-                        guard await LanguageAvailability().status(from: source, to: target) == .installed else {
-                            throw ServiceIssue.missingPack
-                        }
-                        let session = TranslationSession(installedSource: source, target: target)
-                        answer = Answer(text: try await session.translate(input).targetText)
-                    } else {
-                        answer = Answer(text: try await Offline.translate(input, from: query.source, to: query.target))
-                    }
-                } else {
-                    let key: String
-                    if engine == .plan { key = try await Plan.shared.access() }
-                    else { key = String(decoding: Vault.read(provider.id.uuidString) ?? Data(), as: UTF8.self) }
-                    answer = try await LLM.run(query, route: route, key: key, preview: preview)
-                }
+                let answer = try await translate(query, route, provider, preview)
                 try Task.checkCancellation()
+                guard !answer.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw ServiceIssue.invalid }
                 resumeAt[route] = nil
-                let entry = Entry(query, route: route, key: key, output: answer.text)
-                db.insert(entry)
+                // Look up again after the await. A refresh must keep the bookmark, even if it
+                // was toggled while the request was in flight. Failure leaves the old card intact.
+                let entry: Entry
+                if let old = try db.fetch(request).first {
+                    entry = old
+                    entry.answer = answer.text
+                    entry.recent = true
+                    entry.date = Date()
+                } else {
+                    entry = Entry(query, route: route, key: key, output: answer.text)
+                    db.insert(entry)
+                }
                 if !engine.offline { try meter(answer, route, provider) }
                 try trim()
                 return ResultCard(entry: entry, engine: engine, backup: index > 0, cached: false)
@@ -191,9 +194,7 @@ extension Preferences {
         guard !engine.offline else { throw ServiceIssue.setup }
         let route = Route(engine: engine, model: engine == .plan ? prefs.planModel : provider.model,
                           base: engine == .api ? provider.base : "")
-        let token: String
-        if engine == .plan { token = try await Plan.shared.access() }
-        else { token = String(decoding: Vault.read(provider.id.uuidString) ?? Data(), as: UTF8.self) }
+        let token = try await TranslationService.token(engine, provider)
         let answer = try await LLM.run(query, route: route, key: token, correction: request) { _ in }
         try meter(answer, route, provider)
         try db.save()

@@ -27,6 +27,7 @@ struct ReaderView: View {
     @State private var selected: Set<Int> = []
     @State private var override: Engine?
     @State private var retry = UUID()
+    @State private var refresh = false
     @State private var orientation = 0
     @State private var shownImage: CGImage?
     var close: (() -> Void)?
@@ -225,6 +226,7 @@ struct ReaderView: View {
 
     private func change(_ text: String, _ range: NSRange?, _ mode: ReadingMode) {
         override = nil
+        refresh = false
         query = store.prefs.make(text, range, mode)
     }
 
@@ -243,7 +245,8 @@ struct ReaderView: View {
                         Divider()
                         Text("Translation").font(.subheadline.bold()).foregroundStyle(tint)
                     }
-                    AnswerView(query: q, engine: override, existing: q == input.saved && override == nil ? input.existing : nil, change: change)
+                    AnswerView(query: q, engine: override, existing: q == input.saved && override == nil ? input.existing : nil,
+                               change: change, refresh: $refresh)
                         .id(AnswerID(query: q, engine: override, retry: retry))
                     ViewThatFits(in: .horizontal) {
                         HStack { actions(q) }
@@ -276,8 +279,8 @@ struct ReaderView: View {
     @ViewBuilder private func actions(_ q: Reading) -> some View {
         Button("Edit original") { draft = q.text }
         Menu("Translate again") {
-            ForEach(Engine.available, id: \.self) { e in
-                Button(e.rawValue) { override = e; retry = UUID() }
+            ForEach(Engine.available.filter { q.mode != .examples || !$0.offline }, id: \.self) { e in
+                Button(e.rawValue) { override = e; refresh = true; retry = UUID() }
             }
         }
     }
@@ -316,6 +319,7 @@ private struct AnswerView: View {
     let engine: Engine?
     let existing: Entry?
     let change: (String, NSRange?, ReadingMode) -> Void
+    @Binding var refresh: Bool
     @EnvironmentObject private var store: Library
     @State private var card: ResultCard?
     @State private var preview = ""
@@ -359,7 +363,10 @@ private struct AnswerView: View {
             preview = ""
             problem = nil
             do {
-                let result = try await store.perform(query, force: engine, retryPrimary: retry > 0) { preview = $0 }
+                let requested = refresh
+                refresh = false
+                let result = try await store.perform(query, force: engine, refresh: requested || retry > 0,
+                                                     retryPrimary: retry > 0) { preview = $0 }
                 if !Task.isCancelled { card = result }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -373,6 +380,7 @@ func message(_ error: Error) -> String {
     switch error {
     case ServiceIssue.setup: return String(localized: "Check your HTTPS endpoint, model and key in Settings.")
     case ServiceIssue.login: return String(localized: "Sign in to ChatGPT and choose a model in Settings.")
+    case ServiceIssue.unsupportedPair: return String(localized: "This language pair is unavailable. Choose another engine or language.")
     case ServiceIssue.mainAppRequired: return String(localized: "Google offline is available in the main app. Choose Apple here for offline translation.")
     case ServiceIssue.missingPack: return String(localized: "Download the required language packs in the main app first.")
     case ServiceIssue.rejected(let code), ServiceIssue.unavailable(let code, _): return "HTTP \(code)"
