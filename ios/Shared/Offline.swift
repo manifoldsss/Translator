@@ -38,7 +38,7 @@ enum Offline {
         }
         return paragraphs.joined(separator: "\n")
         #else
-        throw ServiceIssue.missingPack
+        throw ServiceIssue.mainAppRequired
         #endif
     }
 }

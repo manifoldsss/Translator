@@ -34,8 +34,7 @@ jobs:
           command -v xcodegen || brew install xcodegen
           xcodegen generate
           command -v pod || brew install cocoapods
-          pod install
-          cat Podfile.lock
+          pod install --deployment
           xcodebuild -workspace WordLens.xcworkspace -scheme WordLens -derivedDataPath "$RUNNER_TEMP/WordLens" -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build -quiet
           app="$RUNNER_TEMP/WordLens/Build/Products/Debug-iphoneos/WordLens.app"
           find "$app" -name '*.appex'

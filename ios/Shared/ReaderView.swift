@@ -276,7 +276,7 @@ struct ReaderView: View {
     @ViewBuilder private func actions(_ q: Reading) -> some View {
         Button("Edit original") { draft = q.text }
         Menu("Translate again") {
-            ForEach(Engine.allCases, id: \.self) { e in
+            ForEach(Engine.available, id: \.self) { e in
                 Button(e.rawValue) { override = e; retry = UUID() }
             }
         }
@@ -373,6 +373,7 @@ func message(_ error: Error) -> String {
     switch error {
     case ServiceIssue.setup: return String(localized: "Check your HTTPS endpoint, model and key in Settings.")
     case ServiceIssue.login: return String(localized: "Sign in to ChatGPT and choose a model in Settings.")
+    case ServiceIssue.mainAppRequired: return String(localized: "Google offline is available in the main app. Choose Apple here for offline translation.")
     case ServiceIssue.missingPack: return String(localized: "Download the required language packs in the main app first.")
     case ServiceIssue.rejected(let code), ServiceIssue.unavailable(let code, _): return "HTTP \(code)"
     case ServiceIssue.incomplete, ServiceIssue.truncated: return String(localized: "Incomplete response. Try again.")

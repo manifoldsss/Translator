@@ -109,7 +109,7 @@ extension Preferences {
         var routes: [(Engine, Provider)] = [(primary, settings.main)]
         if force == nil && settings.automatic && !primary.offline {
             routes += settings.backups.map { (.api, $0) }
-            if settings.offlineBackup { routes.append((.google, settings.main)) }
+            if settings.offlineBackup && Engine.available.contains(.google) { routes.append((.google, settings.main)) }
         }
         var failure: Error = ServiceIssue.setup
         for (index, option) in routes.enumerated() {

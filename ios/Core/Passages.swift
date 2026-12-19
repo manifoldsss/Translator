@@ -66,7 +66,9 @@ struct Page {
     init(lines: [TextLine], height: CGFloat) {
         let rows = Self.rows(lines)
         var roles = rows.map { Self.role($0.text) }
-        let thread = rows.contains { $0.text.range(of: #"(?i)^(?:[\d,.]+\s*)?(?:comments?|条评论)$|\brepl(?:y|ies)\b|^回复$"#, options: .regularExpression) != nil }
+        let thread = rows.indices.contains { i in
+            roles[i] == .control && rows[i].text.range(of: #"(?i)comments?|条评论|\brepl(?:y|ies)\b|回复"#, options: .regularExpression) != nil
+        }
         let social = thread || roles.contains(.author)
         for i in rows.indices {
             let a = rows[i]
@@ -154,7 +156,8 @@ struct Page {
                 flush(closed: closed)
             }
         }
-        items = result.sorted { ($0.lines.first?.rect.minY ?? 0) < ($1.lines.first?.rect.minY ?? 0) }
+        items = result.sorted { ($0.groups[0][0].rect.minY, $0.groups[0][0].rect.minX) <
+            ($1.groups[0][0].rect.minY, $1.groups[0][0].rect.minX) }
     }
 
     func hit(_ p: CGPoint, tolerance: CGFloat) -> Int? {

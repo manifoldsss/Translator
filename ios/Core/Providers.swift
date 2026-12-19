@@ -3,6 +3,13 @@ import Foundation
 enum Engine: String, Codable, CaseIterable {
     case api = "API", plan = "ChatGPT", google = "Google", apple = "Apple"
     var offline: Bool { self == .apple || self == .google }
+    static var available: [Engine] {
+        #if APP_EXTENSION
+        return [.api, .plan, .apple]
+        #else
+        return allCases
+        #endif
+    }
 }
 
 struct Provider: Codable, Equatable, Identifiable {
@@ -52,7 +59,7 @@ struct Answer {
 }
 
 enum ServiceIssue: Error, Equatable {
-    case unavailable(Int, TimeInterval?), rejected(Int), invalid, truncated, setup, missingPack, login, incomplete
+    case unavailable(Int, TimeInterval?), rejected(Int), invalid, truncated, setup, missingPack, login, incomplete, mainAppRequired
 }
 
 struct Streaming {
