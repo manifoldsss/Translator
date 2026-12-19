@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 struct Passage: Identifiable {
     var groups: [[TextLine]]

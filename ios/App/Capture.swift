@@ -75,7 +75,6 @@ private final class LatestFrame: NSObject, SCStreamOutput, @unchecked Sendable {
         guard attempt == id else { return }
         let config = SCStreamConfiguration()
         config.capturesAudio = false
-        config.minimumFrameInterval = CMTime(value: 1, timescale: 5)
         let sink = LatestFrame()
         let next = SCStream(filter: filter, configuration: config, delegate: self)
         stream = next

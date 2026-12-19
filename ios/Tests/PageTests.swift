@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 @testable import ReaderCore
 
 final class PageTests: XCTestCase {
