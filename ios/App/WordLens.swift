@@ -20,11 +20,13 @@ import PhotosUI
 
 struct Workspace: View {
     @ObservedObject var store: Library
+    #if canImport(ScreenCaptureKit)
     @StateObject private var capture = Capture()
+    @State private var away = false
+    #endif
     @Environment(\.scenePhase) private var phase
     @State private var input: ReaderInput?
     @State private var last: CGImage?
-    @State private var away = false
     @State private var tab = 0
     @State private var error: String?
     @State private var photo: PhotosPickerItem?
@@ -32,7 +34,10 @@ struct Workspace: View {
     var body: some View {
         TabView(selection: $tab) {
             Tab("Read", systemImage: "text.viewfinder", value: 0) {
-                Home(capture: capture, input: $input, photo: $photo, last: $last)
+                Home(input: $input, photo: $photo, last: $last)
+                    #if canImport(ScreenCaptureKit)
+                    .environmentObject(capture)
+                    #endif
             }
             Tab("History", systemImage: "clock.arrow.circlepath", value: 1) {
                 Archive(favorites: false, input: $input)
@@ -61,6 +66,7 @@ struct Workspace: View {
         }
         .onChange(of: phase) { _, new in
             if new == .active { store.prefs = Library.load() }
+            #if canImport(ScreenCaptureKit)
             guard capture.running else { return }
             if new == .background {
                 away = true
@@ -73,10 +79,13 @@ struct Workspace: View {
                     if capture.running && !away { last = frame }
                 }
             }
+            #endif
         }
+        #if canImport(ScreenCaptureKit)
         .onChange(of: capture.running) { _, active in
             if !active { away = false; last = nil }
         }
+        #endif
         .alert("Import failed", isPresented: Binding(get: { error != nil }, set: { _ in error = nil })) {
             Button("OK") { error = nil }
         } message: { Text(error ?? "") }
@@ -85,7 +94,9 @@ struct Workspace: View {
 
 private struct Home: View {
     @EnvironmentObject private var store: Library
-    @ObservedObject var capture: Capture
+    #if canImport(ScreenCaptureKit)
+    @EnvironmentObject private var capture: Capture
+    #endif
     @Binding var input: ReaderInput?
     @Binding var photo: PhotosPickerItem?
     @Binding var last: CGImage?
@@ -107,6 +118,7 @@ private struct Home: View {
                         Spacer()
                         LanguageMenu(source: false)
                     }.font(.headline)
+                    #if canImport(ScreenCaptureKit)
                     VStack(alignment: .leading, spacing: 14) {
                         Label("Read the screen", systemImage: "viewfinder").font(.title2.bold())
                         if capture.running {
@@ -138,6 +150,7 @@ private struct Home: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading).padding(22)
                     .background(.tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 24))
+                    #endif
                     PhotosPicker(selection: $photo, matching: .images) {
                         Label("Read a screenshot", systemImage: "photo.on.rectangle")
                     }.buttonStyle(.bordered)

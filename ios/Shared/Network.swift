@@ -9,6 +9,48 @@ final class Transport: NSObject, URLSessionTaskDelegate {
     }
 }
 
+// Limit compatibility retries to individual rejected parameters. Never repeat
+// an identical payload or send it to a different origin here.
+struct ChatOptions {
+    private(set) var budgetKey: String
+    private var changedBudgetKey = false
+    private var temperature: Bool
+    private var stream = true
+    private var usage = true
+    var budget: Int
+
+    init(endpoint: URL, budget: Int) {
+        let modern = endpoint.host?.lowercased() == "api.openai.com"
+        self.budget = budget
+        budgetKey = modern ? "max_completion_tokens" : "max_tokens"
+        temperature = !modern
+    }
+
+    var fields: [String: Any] {
+        var fields: [String: Any] = [budgetKey: budget]
+        if temperature { fields["temperature"] = 0.2 }
+        if stream {
+            fields["stream"] = true
+            if usage { fields["stream_options"] = ["include_usage": true] }
+        }
+        return fields
+    }
+
+    mutating func adapt(to problem: String) -> Bool {
+        if !changedBudgetKey && problem.contains(budgetKey) {
+            budgetKey = budgetKey == "max_tokens" ? "max_completion_tokens" : "max_tokens"
+            changedBudgetKey = true
+        } else if temperature && problem.contains("temperature") {
+            temperature = false
+        } else if usage && stream && problem.contains("stream_options") {
+            usage = false
+        } else if stream && problem.contains("stream") && !problem.contains("stream_options") {
+            stream = false
+        } else { return false }
+        return true
+    }
+}
+
 enum LLM {
     typealias Preview = @MainActor (String) -> Void
 
@@ -31,29 +73,29 @@ enum LLM {
         if let correction { content = String(decoding: try JSONEncoder().encode(correction), as: UTF8.self) }
         else { content = try query.payload() }
         let input = ["role": "user", "content": content]
-        var body: [String: Any] = ["model": route.model, "stream": true]
+        var body: [String: Any] = ["model": route.model]
+        var options = ChatOptions(endpoint: endpoint, budget: query.budget)
         if plan {
+            body["stream"] = true
             body["instructions"] = instructions
             body["input"] = [input]
             body["store"] = false
-            if let effort = effort(route.model, detailed: query.mode == .examples) { body["reasoning"] = ["effort": effort] }
+            if let effort = effort(route.model, detailed: query.mode == .examples || correction != nil) { body["reasoning"] = ["effort": effort] }
         } else {
             body["messages"] = [["role": "system", "content": instructions], input]
-            body["temperature"] = 0.2
-            body["max_tokens"] = query.budget
-            body["stream_options"] = ["include_usage": true]
         }
 
         var bearer = key
         var refreshed = false
-        var retried = false
+        var interrupted: Answer?
         while true {
             try Task.checkCancellation()
             var request = URLRequest(url: endpoint, timeoutInterval: 60)
             request.httpMethod = "POST"
             request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            let payload = plan ? body : body.merging(options.fields) { _, new in new }
+            request.httpBody = try JSONSerialization.data(withJSONObject: payload)
             let (bytes, response) = try await Transport.session.bytes(for: request)
             guard let http = response as? HTTPURLResponse else { throw ServiceIssue.invalid }
             let status = http.statusCode
@@ -65,19 +107,11 @@ enum LLM {
             if status == 429 || status >= 500 {
                 throw ServiceIssue.unavailable(status, http.value(forHTTPHeaderField: "Retry-After").flatMap(Double.init))
             }
-            if !plan && [400, 422].contains(status) && body["stream"] != nil {
+            if !plan && [400, 422].contains(status) {
                 var detail = Data()
                 for try await byte in bytes { detail.append(byte); if detail.count >= 16384 { break } }
                 let error = String(decoding: detail, as: UTF8.self).lowercased()
-                if error.contains("stream_options") && body["stream_options"] != nil {
-                    body.removeValue(forKey: "stream_options")
-                    continue
-                }
-                if error.contains("stream") {
-                    body.removeValue(forKey: "stream_options")
-                    body.removeValue(forKey: "stream")
-                    continue
-                }
+                if options.adapt(to: error) { continue }
             }
             guard (200..<300).contains(status) else { throw ServiceIssue.rejected(status) }
             var stream = Streaming()
@@ -103,13 +137,18 @@ enum LLM {
                 }
                 try stream.parse(payload, plan: false, whole: true)
             }
-            if stream.truncated && !plan && query.mode != .passage && !retried {
-                retried = true
-                body["max_tokens"] = query.budget * 2
+            if stream.truncated && !plan && query.mode != .passage && interrupted == nil {
+                interrupted = stream.answer
+                options.budget = query.budget * 2
                 await preview("")
                 continue
             }
-            return try stream.final()
+            var result = try stream.final()
+            if let interrupted {
+                result.input += interrupted.input
+                result.output += interrupted.output
+            }
+            return result
         }
     }
 }

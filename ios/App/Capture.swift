@@ -1,3 +1,4 @@
+#if canImport(ScreenCaptureKit)
 import SwiftUI
 import ScreenCaptureKit
 import CoreImage
@@ -116,3 +117,4 @@ private final class LatestFrame: NSObject, SCStreamOutput, @unchecked Sendable {
         }
     }
 }
+#endif

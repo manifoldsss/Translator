@@ -19,9 +19,9 @@ struct Provider: Codable, Equatable, Identifiable {
     var inputPrice = 2.0
     var outputPrice = 8.0
     var endpoint: URL? {
-        guard let url = URL(string: base), url.scheme == "https", url.host != nil, url.user == nil,
+        guard let url = URL(string: base), url.scheme == "https", url.host?.isEmpty == false, url.user == nil,
               url.password == nil, url.query == nil, url.fragment == nil else { return nil }
-        return url.appendingPathComponent("chat/completions")
+        return url.path.hasSuffix("/chat/completions") ? url : url.appendingPathComponent("chat/completions")
     }
 }
 
@@ -86,12 +86,23 @@ struct Streaming {
             answer.input = usage[plan ? "input_tokens" : "prompt_tokens"] as? Int ?? 0
             answer.output = usage[plan ? "output_tokens" : "completion_tokens"] as? Int ?? 0
         }
-        if object["error"] is [String: Any] { throw ServiceIssue.invalid }
+        if let detail = response["error"] as? [String: Any] {
+            if plan {
+                switch detail["code"] as? String {
+                case "subscription_sharing_usage_limit_exceeded": throw ServiceIssue.unavailable(429, nil)
+                case "subscription_sharing_usage_unavailable", "subscription_sharing_user_unavailable":
+                    throw ServiceIssue.unavailable(503, nil)
+                case "subscription_sharing_user_not_eligible": throw ServiceIssue.rejected(403)
+                default: break
+                }
+            }
+            throw ServiceIssue.invalid
+        }
         if plan {
             switch object["type"] as? String {
             case "response.output_text.delta": answer.text += object["delta"] as? String ?? ""
             case "response.completed": complete = true
-            case "response.incomplete": truncated = true
+            case "response.incomplete": throw ServiceIssue.incomplete
             case "response.failed", "error": throw ServiceIssue.invalid
             default: break
             }
@@ -99,6 +110,7 @@ struct Streaming {
             let delta = choice[whole ? "message" : "delta"] as? [String: Any]
             answer.text += delta?["content"] as? String ?? ""
             if let reason = choice["finish_reason"] as? String, !reason.isEmpty {
+                guard reason == "stop" || reason == "length" else { throw ServiceIssue.incomplete }
                 truncated = reason == "length"
                 complete = true
             }
