@@ -28,6 +28,7 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           swift test
       - name: Build unsigned iPhone and iPad app
+        if: "!cancelled()"
         run: |
           set -o pipefail
           command -v xcodegen || brew install xcodegen

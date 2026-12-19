@@ -1,6 +1,6 @@
 import Foundation
 
-struct TextLine: Identifiable, Equatable {
+struct TextLine: Identifiable {
     let id: Int
     var text: String
     var rect: CGRect
