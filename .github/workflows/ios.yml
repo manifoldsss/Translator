@@ -70,9 +70,16 @@ jobs:
           device=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
-          print(next(d["udid"] for version in ("27-1", "27-0") for runtime, items in devices.items()
-                     if runtime.endswith("iOS-" + version) for d in items if d["name"].startswith("iPad")))')
-          xcrun simctl boot "$device"
+          print(next(d["udid"] for runtime, items in devices.items()
+                     if runtime.endswith("iOS-27-1") or runtime.endswith("iOS-27-0")
+                     for d in items if d["name"].startswith("iPad")))')
+          echo "Testing with iPad Simulator $device"
           results="$RUNNER_TEMP/ReaderTests.xcresult"
-          trap 'if test -d "$results"; then xcrun xcresulttool get test-results summary --path "$results"; fi' EXIT
           xcodebuild -project WordLens.xcodeproj -scheme WordLens -destination "platform=iOS Simulator,id=$device" -resultBundlePath "$results" -parallel-testing-enabled NO test -quiet
+      - name: Report iPad test results
+        if: "!cancelled()"
+        run: |
+          results="$RUNNER_TEMP/ReaderTests.xcresult"
+          if test -d "$results"; then
+            xcrun xcresulttool get test-results summary --path "$results"
+          fi
