@@ -35,7 +35,6 @@ struct Preferences: Codable, Equatable {
     var returnToPrimary = true
     var offlineBackup = false
     var interface = "system", theme = "system", card = "system"
-    var filter = false
     var targetCode: String {
         if target != "system" { return target }
         return Locale.preferredLanguages.compactMap { language in
