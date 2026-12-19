@@ -34,7 +34,7 @@ private actor Recordings {
         }
         guard online else { return nil }
         // The hash only identifies a Commons storage bucket. Request their MP3 transcode for Ogg.
-        let prefix = String(format: "%02x", Insecure.MD5.hash(data: Data(name.utf8)).first ?? 0)
+        let prefix = String(format: "%02x", Data(Insecure.MD5.hash(data: Data(name.utf8)))[0])
         let bucket = "\(prefix.prefix(1))/\(prefix)/\(name)"
         let resource = name.hasSuffix(".wav") ? bucket : "transcoded/\(bucket)/\(name).mp3"
         guard let url = URL(string: "https://upload.wikimedia.org/wikipedia/commons/" + resource) else { return nil }
@@ -149,7 +149,7 @@ struct Pronunciation: View {
                 Text("Recordings from Wikimedia Commons. Each file page lists its author and license.").font(.footnote)
                 ForEach(speaker.accents, id: \.self) { accent in
                     if let clip = speaker.clips[accent] {
-                        Link(destination: clip.source) { Text(accent + " · ") + Text("Credits and license") }
+                        Link(destination: clip.source) { HStack { Text(accent); Text("Credits and license") } }
                     }
                 }
             }

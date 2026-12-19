@@ -1,14 +1,14 @@
 import Foundation
 #if canImport(MLKitTranslate)
-import MLKitTranslate
+@preconcurrency import MLKitTranslate
 import MLKitCommon
 #endif
 
 enum Offline {
     #if canImport(MLKitTranslate)
     static func language(_ code: String) throws -> TranslateLanguage {
-        guard let lang = TranslateLanguage.fromLanguageTag(String(code.prefix(2))) else { throw ServiceIssue.missingPack }
-        return lang
+        guard Preferences.languages.contains(code) else { throw ServiceIssue.missingPack }
+        return TranslateLanguage(rawValue: String(code.prefix(2)))
     }
 
     static func installed(_ code: String) -> Bool {

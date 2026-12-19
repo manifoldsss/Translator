@@ -7,6 +7,7 @@ struct ReaderInput: Identifiable {
     var text: String?
     var image: CGImage?
     var saved: Reading?
+    var existing: Entry?
 }
 
 struct ReaderView: View {
@@ -216,7 +217,7 @@ struct ReaderView: View {
                         Divider()
                         Text("Translation").font(.subheadline.bold()).foregroundStyle(tint)
                     }
-                    AnswerView(query: q, engine: override, change: change)
+                    AnswerView(query: q, engine: override, existing: q == input.saved && override == nil ? input.existing : nil, change: change)
                         .id(AnswerID(query: q, engine: override, retry: retry))
                     ViewThatFits(in: .horizontal) {
                         HStack { actions(q) }
@@ -282,6 +283,7 @@ private struct WordText: View {
 private struct AnswerView: View {
     let query: Reading
     let engine: Engine?
+    let existing: Entry?
     let change: (String, NSRange?, ReadingMode) -> Void
     @EnvironmentObject private var store: Library
     @State private var card: ResultCard?
@@ -318,6 +320,10 @@ private struct AnswerView: View {
                 Text(preview).font(.title3).lineSpacing(4)
             } else { ProgressView("Translating…") }
         }.task(id: retry) {
+            if let existing, let key = try? JSONDecoder().decode(CacheKey.self, from: existing.key) {
+                card = ResultCard(entry: existing, engine: key.route.engine, backup: false, cached: true)
+                return
+            }
             card = nil
             preview = ""
             problem = nil
