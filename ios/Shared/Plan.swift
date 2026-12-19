@@ -55,6 +55,24 @@ struct Profile: Codable {
     }
 }
 
+struct PlanModel: Identifiable {
+    let id: String
+    let title: String
+
+    static func catalog(_ raw: [String: Any]) throws -> [Self] {
+        let rows = raw["models"] as? [[String: Any]] ?? []
+        var seen = Set<String>()
+        let choices = rows.compactMap { row -> PlanModel? in
+            guard row["visibility"] as? String == "list", let slug = row["slug"] as? String,
+                  !slug.isEmpty, seen.insert(slug).inserted else { return nil }
+            let label = row["display_name"] as? String ?? ""
+            return PlanModel(id: slug, title: label.isEmpty ? slug : label)
+        }
+        guard !choices.isEmpty else { throw ServiceIssue.noModels }
+        return choices
+    }
+}
+
 actor Plan {
     static let shared = Plan()
     static let api = "https://api.openai.com/v1"
@@ -104,23 +122,24 @@ actor Plan {
         return try await task.value
     }
 
-    func models() async throws -> [String] {
+    func models() async throws -> [PlanModel] {
         let key = try await access()
         let raw: [String: Any]
         do { raw = try await Self.fetch(Self.api + "/models", key: key) }
         catch ServiceIssue.rejected(401) {
             raw = try await Self.fetch(Self.api + "/models", key: access(rejected: key))
         }
-        let rows = (raw["models"] ?? raw["data"]) as? [[String: Any]] ?? []
-        return rows.filter { ($0["visibility"] as? String ?? "list") == "list" }
-            .compactMap { ($0["slug"] ?? $0["id"]) as? String }.sorted()
+        return try PlanModel.catalog(raw)
     }
 
     func disconnect() async throws {
         guard let p = Self.profile else { return }
+        pending?.cancel()
         try Vault.write("plan", nil)
-        _ = try await Self.fetch(Self.auth + "/api/accounts/oauth/revoke", form: [
-            "client_id": p.client, "token": p.refresh, "token_type_hint": "refresh_token"
-        ])
+        do {
+            _ = try await Self.fetch(Self.auth + "/api/accounts/oauth/revoke", form: [
+                "client_id": p.client, "token": p.refresh, "token_type_hint": "refresh_token"
+            ])
+        } catch { throw ServiceIssue.revocationUnconfirmed }
     }
 }

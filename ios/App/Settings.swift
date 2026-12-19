@@ -12,7 +12,7 @@ struct SettingsView: View {
             Form {
                 Section("Translation") {
                     Picker("Engine", selection: $store.prefs.engine) {
-                        ForEach(Engine.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                        ForEach(Engine.available, id: \.self) { Text($0.rawValue).tag($0) }
                     }
                     LanguageMenu(source: true)
                     LanguageMenu(source: false)
@@ -114,7 +114,9 @@ private struct Backups: View {
                     store.prefs.backups.remove(atOffsets: offsets)
                 }
                 NavigationLink("Add provider") { ProviderEditor(provider: Provider()) { store.prefs.backups.append($0) } }
+                #if canImport(MLKitTranslate)
                 Toggle("Finally try Google offline", isOn: $store.prefs.offlineBackup)
+                #endif
             } footer: {
                 Text("Only rate limits and temporary failures trigger fallback. Selected text may be sent to another provider and billed separately.")
             }

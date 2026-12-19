@@ -135,18 +135,24 @@ private enum Identity {
     private func receive(_ connection: NWConnection) {
         connection.start(queue: .main)
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { connection.cancel() }
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] bytes, _, _, _ in
+        receiveHeader(connection, previous: LoginReply())
+    }
+
+    private func receiveHeader(_ connection: NWConnection, previous: LoginReply) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] bytes, _, complete, error in
             Task { @MainActor in
-                guard let self, let bytes, let port = self.listener?.port, let request = String(data: bytes, encoding: .utf8),
-                      request.lowercased().contains("\r\nhost: 127.0.0.1:\(port.rawValue)\r\n"),
-                      request.hasPrefix("GET /auth/callback?"), let path = request.split(separator: " ").dropFirst().first,
-                      let args = URLComponents(string: String(path))?.queryItems else { connection.cancel(); return }
-                var fields = [String: String]()
-                for arg in args {
-                    guard fields[arg.name] == nil else { connection.cancel(); return }
-                    fields[arg.name] = arg.value ?? ""
-                }
-                guard fields["state"] == self.state else { connection.cancel(); return }
+                guard let self, let bytes, !bytes.isEmpty, let port = self.listener?.port,
+                      self.callback != nil, error == nil else { connection.cancel(); return }
+                var reply = previous
+                let fields: [String: String]
+                do {
+                    guard let parsed = try reply.receive(bytes, port: port.rawValue, state: self.state) else {
+                        if complete { connection.cancel() }
+                        else { self.receiveHeader(connection, previous: reply) }
+                        return
+                    }
+                    fields = parsed
+                } catch { connection.cancel(); return }
                 connection.send(content: Data("HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".utf8),
                                 completion: .contentProcessed { _ in connection.cancel() })
                 self.finish(fields)
@@ -167,7 +173,7 @@ private enum Identity {
 struct PlanSettings: View {
     @EnvironmentObject private var store: Library
     @State private var connected = Plan.profile != nil
-    @State private var models: [String] = []
+    @State private var models: [PlanModel] = []
     @State private var busy = false
     @State private var error: String?
 
@@ -175,16 +181,20 @@ struct PlanSettings: View {
         Form {
             if connected {
                 Section("Model") {
-                    ForEach(models, id: \.self) { model in
+                    ForEach(models) { model in
                         Button {
-                            store.prefs.planModel = model
+                            store.prefs.planModel = model.id
                             store.prefs.engine = .plan
                         } label: {
                             HStack {
-                                Text(model).foregroundStyle(.primary)
-                                if LLM.effort(model, detailed: false) == "none" { Text("Recommended").font(.caption) }
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(model.title).foregroundStyle(.primary)
+                                    if LLM.effort(model.id, detailed: false) == "none" {
+                                        Text("Recommended").font(.caption)
+                                    }
+                                }
                                 Spacer()
-                                if model == store.prefs.planModel { Image(systemName: "checkmark") }
+                                if model.id == store.prefs.planModel { Image(systemName: "checkmark") }
                             }
                         }
                     }
@@ -192,6 +202,9 @@ struct PlanSettings: View {
                 }
                 Button("Sign out", role: .destructive) {
                     Task {
+                        busy = true
+                        defer { busy = false }
+                        error = nil
                         do { try await Plan.shared.disconnect() } catch { self.error = message(error) }
                         connected = Plan.profile != nil
                         models = []
@@ -199,7 +212,7 @@ struct PlanSettings: View {
                     }
                 }
             } else {
-                Button("Sign in with ChatGPT") {
+                Button("Continue with ChatGPT") {
                     Task {
                         guard let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first
                         else { return }

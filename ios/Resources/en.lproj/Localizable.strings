@@ -60,7 +60,11 @@
 "Recommended" = "Recommended";
 "Reload models" = "Reload models";
 "Sign out" = "Sign out";
-"Sign in with ChatGPT" = "Sign in with ChatGPT";
+"Continue with ChatGPT" = "Continue with ChatGPT";
+"No models are available for this account." = "No models are available for this account.";
+"Signed out locally. Check connected apps in ChatGPT settings to confirm disconnection." = "Signed out locally. Check connected apps in ChatGPT settings to confirm disconnection.";
+"Usage or rate limit reached. Try later or choose another engine." = "Usage or rate limit reached. Try later or choose another engine.";
+"Unable to read this result. Please try again." = "Unable to read this result. Please try again.";
 "ChatGPT usage" = "ChatGPT usage";
 "Unable to open library" = "Unable to open library";
 "Read" = "Read";

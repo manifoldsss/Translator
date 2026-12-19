@@ -205,7 +205,7 @@ extension Preferences {
         // SwiftData may merge pending inserts after applying fetchOffset. Slice the
         // final sorted result so a new entry cannot be returned as its own eviction.
         let request = FetchDescriptor<Entry>(predicate: #Predicate { $0.recent },
-                                              sortBy: [SortDescriptor(\.date, order: .reverse)])
+                                             sortBy: [SortDescriptor(\.date, order: .reverse)])
         let overflow = try db.fetch(request).dropFirst(100)
         try clear(Array(overflow), favorites: false)
     }

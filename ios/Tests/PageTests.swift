@@ -43,4 +43,24 @@ final class PageTests: XCTestCase {
         XCTAssertEqual(q.items.first?.lines.count, 21)
         XCTAssertNil(q.hit(CGPoint(x: 900, y: 20), tolerance: 10))
     }
+
+    func testSplitHandlesDatesAndInlineMention() {
+        let p = page([("Author", 50, 10, 75), ("@write", 160, 9, 95), ("· 25 Nov", 280, 10, 90),
+                      ("Ask @reader", 50, 41, 105), ("I am 21", 50, 71, 65),
+                      ("Next paragraph", 50, 130, 150), ("Q3.6K t778", 50, 165, 200),
+                      ("Author", 50, 211, 70), ("@write", 160, 211, 95), ("· 24 Nov", 280, 210, 90),
+                      ("Next post", 50, 241, 110)])
+        XCTAssertEqual(p.items.map(\.text), ["Ask @reader I am 21\n\nNext paragraph", "Next post"])
+        XCTAssertEqual(p.hit(CGPoint(x: 70, y: 142), tolerance: 6), 0)
+        XCTAssertNil(p.hit(CGPoint(x: 300, y: 15), tolerance: 20))
+        XCTAssertEqual(p.selection([3, 4, 5]), "Ask @reader I am 21\n\nNext paragraph")
+    }
+
+    func testRestoringTheFirstLineOfAComment() {
+        let p = page([("Comments", 25, 0, 100), ("Tomorrow", 25, 40, 100),
+                      ("we meet at the gate", 25, 70, 195), ("Reply", 25, 100, 50)])
+        XCTAssertEqual(p.selection([1, 2]), "Tomorrow we meet at the gate")
+        XCTAssertEqual(p.selection([2]), "we meet at the gate")
+        XCTAssertEqual(p.selection([]), "")
+    }
 }

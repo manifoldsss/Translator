@@ -78,6 +78,28 @@ final class LibraryTests: XCTestCase {
         XCTAssertEqual(calls, ["first", "second", "second", "first", "first"])
     }
 
+    @MainActor func testCacheSeparatesContextsModelsAndLanguages() async throws {
+        var calls = 0
+        let store = try Library(inMemory: true) { _, _, _, _ in
+            calls += 1
+            return Answer(text: "call \(calls)")
+        }
+        store.prefs.target = "zh-Hans"
+        store.prefs.main.model = "first"
+        let initial = store.prefs.make("go go", NSRange(location: 0, length: 2), .dictionary)
+        let second = store.prefs.make("go go", NSRange(location: 3, length: 2), .dictionary)
+        _ = try await store.perform(initial) { _ in }
+        _ = try await store.perform(second) { _ in }
+        store.prefs.target = "ja"
+        _ = try await store.perform(store.prefs.make(initial.text, initial.wordRange, .dictionary)) { _ in }
+        store.prefs.main.model = "other"
+        _ = try await store.perform(initial) { _ in }
+        store.prefs.main.model = "first"
+        let hit = try await store.perform(initial) { _ in }
+        XCTAssertEqual(hit.entry.answer, "call 1")
+        XCTAssertEqual(calls, 4)
+    }
+
     func testScriptsAndTokenRanges() {
         XCTAssertEqual(Offline.convertScript("学习", target: "zh-Hant"), "學習")
         XCTAssertEqual(Offline.convertScript("學習", target: "zh-Hans"), "学习")

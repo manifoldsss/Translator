@@ -38,9 +38,17 @@ struct Page {
     private static let patterns: [(Role, String)] = [
         (.control, #"^(?:(?:[\d,.]+\s*)?(?:comments?|条评论)|(?:view |more )?(?:[\d,.]+ )?(?:more )?repl(?:y|ies).{0,3}|(?:\d{1,2}[-/]\d{1,2}|\d+\s*[smhdwy])\s+(?:reply|回复).*|add (?:a )?comment.*|回复|展开全文|显示更多|(?:show|read|see) more|following|posts?|episodes\s+about\s+more like this|\d[.,]\d\s*.{0,4}\(\d+\).*|.*\d[:.]\d\d.*\bviews?)$"#),
         (.author, #"^.{0,50}@[\p{L}\p{N}_.-]+(?:…|\.{2,})?\s*[·•⋅]?\s*(?:\d{1,3}\s*[smhdwy](?: ago)?|\d{1,2} [\p{L}]{2,10}|\p{L}{3,9} \d{1,2})\s*[⋮…]?$"#),
-        (.metric, #"^(?=.*\d)[\p{S}\s\d.,KMB万千oqbutlia]{1,46}$"#)
+        (.metric, #"^(?:[\p{S}oqbutli]\s*)?\d[\d.,]{0,8}[kmb万千]?(?:\s+(?:[\p{S}oqbutli]\s*)?\d[\d.,]{0,8}[kmb万千]?){0,5}$"#)
     ]
     private static let rules = patterns.map { ($0.0, try! NSRegularExpression(pattern: $0.1, options: [.caseInsensitive])) }
+
+    private static let handle = try! NSRegularExpression(pattern: #"^(?:[\p{L}\p{M}\p{N}_.'’-]+\s+){0,4}@[\p{L}\d_.-]{2,}…?$"#)
+    private static let date = try! NSRegularExpression(pattern: #"(?i)^[·•⋅ ]*(?:\d{1,3}\s*[smhdwy](?: ago)?|\d{1,2}\s+\p{L}{2,10}|\p{L}{3,9}\s+\d{1,2})$"#)
+    private static let timedName = try! NSRegularExpression(pattern: #"(?i)^@?[\p{L}\d_.-]{1,40}\s+[·•]?\s*\d+[smhdwy](?: ago)?$"#)
+
+    private static func matches(_ text: String, _ regex: NSRegularExpression) -> Bool {
+        regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) != nil
+    }
 
     private static func role(_ text: String) -> Role {
         let range = NSRange(text.startIndex..., in: text)
@@ -69,19 +77,33 @@ struct Page {
         let thread = rows.indices.contains { i in
             roles[i] == .control && rows[i].text.range(of: #"(?i)comments?|条评论|\brepl(?:y|ies)\b|回复"#, options: .regularExpression) != nil
         }
-        let social = thread || roles.contains(.author)
-        for i in rows.indices {
-            let a = rows[i]
-            if roles[i] == .metric && !social { roles[i] = .body }
-            if thread && a.text.range(of: #"(?i)^@?[\p{L}\d_.-]{1,40}\s+[·•]?\s*\d+[smhdwy](?: ago)?$"#, options: .regularExpression) != nil {
+        // Vision may split the display name, @handle and date into three observations.
+        // Require a date to the right before treating a lone mention as a boundary.
+        for i in rows.indices where roles[i] == .body {
+            let line = rows[i]
+            if thread && Self.matches(line.text, Self.timedName) {
                 roles[i] = .author
+                continue
             }
-            guard roles[i] == .body else { continue }
-            // A split date or name can share a row with an @handle.
-            if rows.indices.contains(where: { j in
-                i != j && abs(rows[j].rect.midY - a.rect.midY) < a.rect.height * 0.48 &&
-                (roles[j] == .author || (rows[j].text.contains("@") &&
-                    a.text.range(of: #"^[·• ]*\d{1,2} ?(?:[smhdwy]|[A-Za-z]{3})$"#, options: .regularExpression) != nil))
+            guard line.text.contains("@"), Self.matches(line.text, Self.handle) else { continue }
+            if let j = rows.indices.first(where: {
+                let b = rows[$0].rect
+                return b.minX >= line.rect.maxX && b.minX - line.rect.maxX < 3 * line.rect.height &&
+                    abs(b.midY - line.rect.midY) < 0.48 * line.rect.height && Self.matches(rows[$0].text, Self.date)
+            }) {
+                roles[i] = .author
+                roles[j] = .author
+            }
+        }
+        let authors = rows.indices.filter { roles[$0] == .author }
+        let social = thread || !authors.isEmpty
+        for i in rows.indices {
+            if roles[i] == .metric && !social { roles[i] = .body }
+            guard roles[i] == .body, rows[i].text.count <= 48 else { continue }
+            let a = rows[i].rect
+            if authors.contains(where: {
+                let b = rows[$0].rect
+                return b.minX >= a.maxX && b.minX - a.maxX < a.height * 3 && abs(b.midY - a.midY) < a.height * 0.48
             }) { roles[i] = .author }
         }
         if thread {
@@ -158,6 +180,32 @@ struct Page {
         }
         items = result.sorted { ($0.groups[0][0].rect.minY, $0.groups[0][0].rect.minX) <
             ($1.groups[0][0].rect.minY, $1.groups[0][0].rect.minX) }
+    }
+
+    func selection(_ ids: Set<Int>) -> String {
+        // A manually restored line may be above, below or inside a paragraph.
+        // Keep boundaries between original paragraphs even when a user removes lines.
+        var lines = [(line: TextLine, group: Int?)]()
+        for (i, group) in items.flatMap(\.groups).enumerated() {
+            for line in group where ids.contains(line.id) { lines.append((line, i)) }
+        }
+        for line in excluded where ids.contains(line.id) { lines.append((line, nil)) }
+        lines.sort { ($0.line.rect.midY, $0.line.rect.minX) < ($1.line.rect.midY, $1.line.rect.minX) }
+        var groups = [[TextLine]]()
+        var current: Int?
+        for (line, group) in lines {
+            if let previous = groups.last?.last {
+                let gap = line.rect.minY - previous.rect.maxY
+                let newParagraph = group != nil && current != nil && current != group
+                if newParagraph || gap > max(previous.rect.height, line.rect.height) * 0.86 {
+                    groups.append([])
+                    current = nil
+                }
+            } else { groups.append([]) }
+            groups[groups.count - 1].append(line)
+            if let group { current = group }
+        }
+        return Passage(groups: groups).text
     }
 
     func hit(_ p: CGPoint, tolerance: CGFloat) -> Int? {

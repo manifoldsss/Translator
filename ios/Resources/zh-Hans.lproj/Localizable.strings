@@ -60,7 +60,11 @@
 "Recommended" = "推荐";
 "Reload models" = "刷新模型列表";
 "Sign out" = "退出登录";
-"Sign in with ChatGPT" = "使用 ChatGPT 登录";
+"Continue with ChatGPT" = "使用 ChatGPT 继续";
+"No models are available for this account." = "当前账号暂无可用模型。";
+"Signed out locally. Check connected apps in ChatGPT settings to confirm disconnection." = "本机已退出。请在 ChatGPT 设置里确认是否已断开连接。";
+"Usage or rate limit reached. Try later or choose another engine." = "已达用量或请求频率上限，请稍后再试或切换引擎。";
+"Unable to read this result. Please try again." = "无法解析结果，请重试。";
 "ChatGPT usage" = "ChatGPT 用量";
 "Unable to open library" = "无法打开本地记录";
 "Read" = "阅读";

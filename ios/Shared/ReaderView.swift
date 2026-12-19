@@ -131,18 +131,20 @@ struct ReaderView: View {
             }
             ImageCanvas(image: image, lines: highlights, selected: selected, tint: tint,
                         zoomCommand: zoomCommand, onPick: pick)
-            if correction, !store.prefs.engine.offline {
+            if correction, !store.prefs.engine.offline, anchor != nil, beforeCorrection != nil {
                 Button("Check selection with AI", systemImage: "wand.and.stars") { checking = true }
                     .disabled(checking)
                 Text("Only after a tap. The current online provider receives nearby lines.")
                     .font(.caption).foregroundStyle(.secondary)
                 if checking { ProgressView() }
-            } else if let page {
+            } else if let page, !correction, page.items.isEmpty, !page.excluded.isEmpty {
+                Button("Adjust selection") { adjust() }
+            } else if let page, !correction {
                 Menu("Recognized paragraphs", systemImage: "list.bullet") {
                     ForEach(page.items.indices, id: \.self) { i in
                         Button(String(page.items[i].text.prefix(60))) { choose(i) }
                     }
-                }.disabled(correction)
+                }
             }
         }.padding(12)
         .task(id: checking) {
@@ -192,8 +194,17 @@ struct ReaderView: View {
 
     @State private var beforeCorrection: Reading?
     @State private var previousLines: Set<Int> = []
+    private func adjust() {
+        error = nil
+        previousLines = selected
+        beforeCorrection = query
+        correction = true
+        query = nil
+    }
+
     private func restore() {
         checking = false
+        error = nil
         selected = previousLines
         query = beforeCorrection
     }
@@ -201,11 +212,14 @@ struct ReaderView: View {
     private func applySelected() {
         guard let page else { return }
         checking = false
-        let groups = page.items.flatMap(\.groups).map { $0.filter { selected.contains($0.id) } }.filter { !$0.isEmpty }
-        let extra = page.excluded.filter { selected.contains($0.id) }.map { [$0] }
-        let joined = (groups + extra).sorted { $0[0].rect.midY < $1[0].rect.midY }
+        let text = page.selection(selected)
+        if anchor.map(selected.contains) != true {
+            index = page.items.firstIndex { $0.lines.contains { selected.contains($0.id) } }
+            anchor = index.flatMap { page.items[$0].lines.first { selected.contains($0.id) }?.id }
+        }
         correction = false
-        read(Passage(groups: joined).text)
+        error = nil
+        read(text)
     }
 
     private func choose(_ i: Int) {
@@ -257,15 +271,12 @@ struct ReaderView: View {
                         HStack {
                             Button("Previous") { choose(index - 1) }.disabled(index == 0)
                             Spacer()
-                            Button("Adjust selection") {
-                                previousLines = selected
-                                beforeCorrection = query
-                                correction = true
-                                query = nil
-                            }
+                            Button("Adjust selection") { adjust() }
                             Spacer()
                             Button("Next") { choose(index + 1) }.disabled(index + 1 == page.items.count)
                         }.font(.subheadline)
+                    } else if page != nil {
+                        Button("Adjust selection") { adjust() }
                     }
                 }.padding(20).frame(maxWidth: 680, alignment: .leading)
             }.frame(maxWidth: .infinity).id(q)
@@ -351,6 +362,9 @@ private struct AnswerView: View {
                 }.font(.subheadline.bold())
             } else if let problem {
                 Text(problem).foregroundStyle(.secondary)
+                if (engine ?? store.prefs.engine) == .plan {
+                    Link("ChatGPT usage", destination: URL(string: "https://chatgpt.com/settings/usage")!)
+                }
                 Button("Retry") { retry += 1 }
             } else if !preview.isEmpty {
                 Text(preview).font(.title3).lineSpacing(4)
@@ -380,6 +394,10 @@ private struct AnswerView: View {
 func message(_ error: Error) -> String {
     switch error {
     case ServiceIssue.setup: return String(localized: "Check your HTTPS endpoint, model and key in Settings.")
+    case ServiceIssue.noModels: return String(localized: "No models are available for this account.")
+    case ServiceIssue.revocationUnconfirmed: return String(localized: "Signed out locally. Check connected apps in ChatGPT settings to confirm disconnection.")
+    case ServiceIssue.unavailable(429, _): return String(localized: "Usage or rate limit reached. Try later or choose another engine.")
+    case ServiceIssue.invalid: return String(localized: "Unable to read this result. Please try again.")
     case ServiceIssue.login: return String(localized: "Sign in to ChatGPT and choose a model in Settings.")
     case ServiceIssue.unsupportedPair: return String(localized: "This language pair is unavailable. Choose another engine or language.")
     case ServiceIssue.mainAppRequired: return String(localized: "Google offline is available in the main app. Choose Apple here for offline translation.")

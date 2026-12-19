@@ -4,6 +4,12 @@ import CoreText
 @testable import ReaderCore
 
 final class RecognitionTests: XCTestCase {
+    func testBottomLeftOriginConversion() {
+        let box = CGRect(x: 0.25, y: 0.75, width: 0.5, height: 0.125)
+        XCTAssertEqual(Recognition.pixelRect(box, width: 1200, height: 800),
+                       CGRect(x: 300, y: 100, width: 600, height: 100))
+    }
+
     // Render fresh, synthetic text so CI exercises the Vision -> pixels -> tap path
     // without bundling any private screenshots or relying on a network service.
     func testTextOnTabletScreen() throws {

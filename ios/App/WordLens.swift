@@ -1,6 +1,20 @@
 import SwiftUI
 import SwiftData
 import PhotosUI
+import UniformTypeIdentifiers
+
+private enum ReadingDrop: Transferable {
+    case screenshot(CGImage)
+    case text(String)
+
+    static var transferRepresentation: some TransferRepresentation {
+        DataRepresentation(importedContentType: .image) { data in
+            guard let image = Recognition.image(data) else { throw ServiceIssue.invalid }
+            return Self.screenshot(image)
+        }
+        ProxyRepresentation(importing: { (value: String) in Self.text(value) })
+    }
+}
 
 @main struct WordLens: App {
     private let library = Result { try Library() }
@@ -172,10 +186,17 @@ private struct Home: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }.padding(22).frame(maxWidth: 690)
             }.navigationTitle("WordLens").scrollDismissesKeyboard(.interactively)
-            .dropDestination(for: String.self) { items, _ in
-                guard input == nil, let value = items.first, !value.isEmpty else { return false }
-                text = value
-                editing = true
+            .dropDestination(for: ReadingDrop.self) { items, _ in
+                guard input == nil, let item = items.first else { return false }
+                switch item {
+                case .screenshot(let image):
+                    editing = false
+                    input = ReaderInput(image: image)
+                case .text(let value):
+                    guard !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+                    text = value
+                    editing = true
+                }
                 return true
             }
         }

@@ -4,7 +4,7 @@ enum Engine: String, Codable, CaseIterable {
     case api = "API", plan = "ChatGPT", google = "Google", apple = "Apple"
     var offline: Bool { self == .apple || self == .google }
     static var available: [Engine] {
-        #if APP_EXTENSION
+        #if APP_EXTENSION || targetEnvironment(simulator)
         return [.api, .plan, .apple]
         #else
         return allCases
@@ -59,7 +59,7 @@ struct Answer {
 }
 
 enum ServiceIssue: Error, Equatable {
-    case unsupportedPair
+    case unsupportedPair, noModels, revocationUnconfirmed
     case unavailable(Int, TimeInterval?), rejected(Int), invalid, truncated, setup, missingPack, login, incomplete, mainAppRequired
 }
 
