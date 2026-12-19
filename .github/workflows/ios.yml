@@ -1,0 +1,39 @@
+name: WordLens iOS
+on:
+  push:
+    branches: [codex/ios-ipad]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  pull_request:
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select newest stable Xcode
+        run: |
+          ls /Applications/ | grep Xcode
+          developer=$(python3 -c 'import glob,re; p=glob.glob("/Applications/Xcode_*.app"); print(max((s for s in p if "beta" not in s.lower()),key=lambda s:list(map(int,re.findall(r"[0-9]+",s)))))')
+          echo "DEVELOPER_DIR=$developer/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Test portable code
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          swift test
+      - name: Build unsigned iPhone and iPad app
+        if: hashFiles('ios/WordLens.xcodeproj/project.pbxproj') != ''
+        run: |
+          set -o pipefail
+          xcodebuild -project WordLens.xcodeproj -scheme WordLens -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build -quiet
