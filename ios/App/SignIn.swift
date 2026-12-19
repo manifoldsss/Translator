@@ -137,7 +137,7 @@ private enum Identity {
         DispatchQueue.main.asyncAfter(deadline: .now() + 4) { connection.cancel() }
         connection.receive(minimumIncompleteLength: 1, maximumLength: 16384) { [weak self] bytes, _, _, _ in
             Task { @MainActor in
-                guard let self, let bytes, let port = listener?.port, let request = String(data: bytes, encoding: .utf8),
+                guard let self, let bytes, let port = self.listener?.port, let request = String(data: bytes, encoding: .utf8),
                       request.lowercased().contains("\r\nhost: 127.0.0.1:\(port.rawValue)\r\n"),
                       request.hasPrefix("GET /auth/callback?"), let path = request.split(separator: " ").dropFirst().first,
                       let args = URLComponents(string: String(path))?.queryItems else { connection.cancel(); return }
@@ -146,10 +146,10 @@ private enum Identity {
                     guard fields[arg.name] == nil else { connection.cancel(); return }
                     fields[arg.name] = arg.value ?? ""
                 }
-                guard fields["state"] == state else { connection.cancel(); return }
+                guard fields["state"] == self.state else { connection.cancel(); return }
                 connection.send(content: Data("HTTP/1.1 200 OK\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: 0\r\n\r\n".utf8),
                                 completion: .contentProcessed { _ in connection.cancel() })
-                finish(fields)
+                self.finish(fields)
             }
         }
     }

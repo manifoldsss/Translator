@@ -18,14 +18,41 @@ targets:
     type: application
     platform: iOS
     sources: [App, Core, Shared, Resources]
+    dependencies:
+      - target: WordLensShare
+      - target: WordLensTranslator
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.wordlens.reader
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         INFOPLIST_FILE: App/Info.plist
         CODE_SIGN_ENTITLEMENTS: App/WordLens.entitlements
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight UIInterfaceOrientationPortraitUpsideDown
+  WordLensShare:
+    type: app-extension
+    platform: iOS
+    sources: [Core, Shared, Share, Resources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.wordlens.reader.share
+        INFOPLIST_FILE: Share/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+  WordLensTranslator:
+    type: extensionkit-extension
+    platform: iOS
+    sources: [Core, Shared, Translator, Resources]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.wordlens.reader.translation
+        INFOPLIST_FILE: Translator/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Extension.entitlements
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
 schemes:
   WordLens:
     build:

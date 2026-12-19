@@ -26,6 +26,8 @@ jobs:
         run: |
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+          find "$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer/Library/Xcode/Templates" -iname '*translat*' -print || true
+          grep -ri 'translation-ui-provider\|translationuiprovider\|com.apple.translation' "$(xcode-select -p)/Platforms/iPhoneOS.platform/Developer/Library/Xcode/Templates" | head -20 || true
           swift test
       - name: Build unsigned iPhone and iPad app
         if: "!cancelled()"
