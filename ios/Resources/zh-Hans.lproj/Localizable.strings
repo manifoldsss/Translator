@@ -133,6 +133,8 @@
 "Check selection with AI" = "用 AI 检查选区";
 "Only after a tap. The current online provider receives nearby lines." = "仅在点击后向当前在线引擎发送附近的文字行。";
 "Choose a model" = "选择模型";
+"Choose a model or set up offline translation" = "选择模型或设置离线翻译";
+"Or drag an image here from another window." = "也可以从其他窗口拖入图片。";
 "Start with a saved screenshot or paste some text." = "从已有截图取词，或粘贴文字开始阅读。";
 "Use Google offline" = "使用 Google 离线翻译";
 "Google offline" = "Google 离线";

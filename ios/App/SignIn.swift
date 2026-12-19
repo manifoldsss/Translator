@@ -175,7 +175,7 @@ struct PlanSettings: View {
     @State private var connected = Plan.profile != nil
     @State private var models: [PlanModel] = []
     @State private var busy = false
-    @State private var error: String?
+    @State private var error: LocalizedStringKey?
 
     var body: some View {
         Form {

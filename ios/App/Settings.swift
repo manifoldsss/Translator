@@ -127,17 +127,18 @@ private struct Backups: View {
 private struct LanguagePacks: View {
     @EnvironmentObject private var store: Library
     @State private var config: TranslationSession.Configuration?
-    @State private var appleStatus = ""
+    @State private var appleStatus: LocalizedStringKey?
     var body: some View {
         List {
             Section("Apple") {
                 LanguageMenu(source: true)
                 LanguageMenu(source: false)
                 Button("Prepare language pair") {
+                    appleStatus = nil
                     config = .init(source: .init(identifier: store.prefs.source),
                                    target: .init(identifier: store.prefs.targetCode))
                 }.disabled(store.prefs.source == "auto" || store.prefs.source == store.prefs.targetCode)
-                if !appleStatus.isEmpty { Text(appleStatus) }
+                if let appleStatus { Text(appleStatus) }
                 Text("For automatic detection, prepare each language pair manually. Manage Apple downloads in system settings.").font(.footnote)
             }
             #if canImport(MLKitTranslate)
@@ -151,8 +152,8 @@ private struct LanguagePacks: View {
         .translationTask(config) { session in
             do {
                 try await session.prepareTranslation()
-                appleStatus = String(localized: "Ready")
-            } catch { appleStatus = error.localizedDescription }
+                appleStatus = "Ready"
+            } catch { appleStatus = message(error) }
             config = nil
         }
     }
@@ -165,7 +166,7 @@ private struct GooglePack: View {
     @Environment(\.locale) private var locale
     @State private var available = false
     @State private var progress: Progress?
-    @State private var failure: String?
+    @State private var failure: LocalizedStringKey?
     @State private var confirm = false
     var body: some View {
         VStack(alignment: .leading) {
@@ -186,7 +187,7 @@ private struct GooglePack: View {
         .confirmationDialog("Remove language pack?", isPresented: $confirm) {
             Button("Delete", role: .destructive) {
                 ModelManager.modelManager().deleteDownloadedModel(TranslateRemoteModel.translateRemoteModel(language: language)) { error in
-                    Task { @MainActor in available = Offline.installed(code); failure = error?.localizedDescription }
+                    Task { @MainActor in available = Offline.installed(code); failure = error.map(message) }
                 }
             }
         }
@@ -204,7 +205,7 @@ private struct GooglePack: View {
               model.language == language else { return }
         progress = nil
         available = success
-        if !success { failure = String(localized: "Download failed. Check Wi-Fi.") }
+        if !success { failure = "Download failed. Check Wi-Fi." }
     }
 }
 #endif

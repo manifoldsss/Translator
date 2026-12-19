@@ -29,7 +29,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, @unchecked Sendable {
 @MainActor final class Capture: NSObject, ObservableObject, SCContentSharingPickerObserver, SCStreamDelegate {
     @Published private(set) var running = false
     @Published private(set) var pending = false
-    @Published var issue: String?
+    @Published var issue: LocalizedStringKey?
     private let picker = SCContentSharingPicker.shared
     private let output = DispatchQueue(label: "app.wordlens.frame")
     private var stream: SCStream?
@@ -93,7 +93,7 @@ private final class LatestFrame: NSObject, SCStreamOutput, @unchecked Sendable {
         } catch {
             guard attempt == id else { return }
             stop()
-            issue = error.localizedDescription
+            issue = "\(error.localizedDescription)"
         }
     }
 
@@ -106,14 +106,14 @@ private final class LatestFrame: NSObject, SCStreamOutput, @unchecked Sendable {
     }
 
     nonisolated func contentSharingPickerStartDidFailWithError(_ error: Error) {
-        Task { @MainActor in stop(); issue = error.localizedDescription }
+        Task { @MainActor in stop(); issue = "\(error.localizedDescription)" }
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
         Task { @MainActor in
             guard stream === self.stream else { return }
             stop()
-            issue = error.localizedDescription
+            issue = "\(error.localizedDescription)"
         }
     }
 }

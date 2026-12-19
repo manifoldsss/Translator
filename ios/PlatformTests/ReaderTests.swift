@@ -4,11 +4,27 @@ import SwiftData
 @testable import WordLens
 
 final class ReaderTests: XCTestCase {
+    func testBothInterfacesShipWithMatchingStrings() throws {
+        let resources = try XCTUnwrap(Bundle.main.resourceURL)
+        func labels(_ language: String) throws -> [String: String] {
+            let url = resources.appendingPathComponent(language + ".lproj/Localizable.strings")
+            let data = try Data(contentsOf: url)
+            let values = try PropertyListSerialization.propertyList(from: data, format: nil)
+            return try XCTUnwrap(values as? [String: String])
+        }
+        let english = try labels("en")
+        let chinese = try labels("zh-Hans")
+        XCTAssertEqual(Set(english.keys), Set(chinese.keys))
+        XCTAssertEqual(chinese["Translation"], "译文")
+        XCTAssertEqual(chinese["Adjust selection"], "调整选区")
+        XCTAssertFalse(chinese.values.contains(""))
+    }
+
     @MainActor func testReaderMakesOneRequestAcrossWindowSizes() async throws {
         var calls = 0
         let store = try Library(inMemory: true) { query, _, _, preview in
             calls += 1
-            await preview("A short")
+            preview("A short")
             return Answer(text: "A short translation")
         }
         let input = ReaderInput(text: "A walk above the clouds.")

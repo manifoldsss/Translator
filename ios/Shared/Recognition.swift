@@ -50,6 +50,7 @@ enum Recognition {
             return TextLine(id: id, text: best.string, rect: rect)
         }
     }
+
     static func pixelRect(_ normalized: CGRect, width: Int, height: Int) -> CGRect {
         let box = VNImageRectForNormalizedRect(normalized, width, height)
         return CGRect(x: box.minX, y: CGFloat(height) - box.maxY, width: box.width, height: box.height)

@@ -20,7 +20,7 @@ struct ReaderView: View {
     @State private var page: Page?
     @State private var index: Int?
     @State private var query: Reading?
-    @State private var error: String?
+    @State private var error: LocalizedStringKey?
     @State private var draft: String?
     @State private var correction = false
     @State private var anchor: Int?
@@ -113,8 +113,8 @@ struct ReaderView: View {
             }.value
             guard !Task.isCancelled else { return }
             page = parsed
-            if parsed.items.isEmpty { error = String(localized: "No readable text. Try rotating the image.") }
-        } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            if parsed.items.isEmpty { error = "No readable text. Try rotating the image." }
+        } catch { if !Task.isCancelled { self.error = message(error) } }
     }
 
     private func canvas(_ image: CGImage) -> some View {
@@ -175,7 +175,7 @@ struct ReaderView: View {
             anchor = page.items[i].lines.min {
                 abs($0.rect.midY - point.y) < abs($1.rect.midY - point.y)
             }?.id
-        } else { error = String(localized: "Tap closer to the text.") }
+        } else { error = "Tap closer to the text." }
     }
 
     private var highlights: [TextLine] {
@@ -234,7 +234,7 @@ struct ReaderView: View {
 
     private func read(_ raw: String) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { error = String(localized: "Share text or a screenshot."); return }
+        guard !text.isEmpty else { error = "Share text or a screenshot."; return }
         let word = WordTokens.single(text)
         change(text, word, word == nil ? .passage : .dictionary)
     }
@@ -335,7 +335,7 @@ private struct AnswerView: View {
     @EnvironmentObject private var store: Library
     @State private var card: ResultCard?
     @State private var preview = ""
-    @State private var problem: String?
+    @State private var problem: LocalizedStringKey?
     @State private var retry = 0
 
     var body: some View {
@@ -391,19 +391,19 @@ private struct AnswerView: View {
     }
 }
 
-func message(_ error: Error) -> String {
+func message(_ error: Error) -> LocalizedStringKey {
     switch error {
-    case ServiceIssue.setup: return String(localized: "Check your HTTPS endpoint, model and key in Settings.")
-    case ServiceIssue.noModels: return String(localized: "No models are available for this account.")
-    case ServiceIssue.revocationUnconfirmed: return String(localized: "Signed out locally. Check connected apps in ChatGPT settings to confirm disconnection.")
-    case ServiceIssue.unavailable(429, _): return String(localized: "Usage or rate limit reached. Try later or choose another engine.")
-    case ServiceIssue.invalid: return String(localized: "Unable to read this result. Please try again.")
-    case ServiceIssue.login: return String(localized: "Sign in to ChatGPT and choose a model in Settings.")
-    case ServiceIssue.unsupportedPair: return String(localized: "This language pair is unavailable. Choose another engine or language.")
-    case ServiceIssue.mainAppRequired: return String(localized: "Google offline is available in the main app. Choose Apple here for offline translation.")
-    case ServiceIssue.missingPack: return String(localized: "Download the required language packs in the main app first.")
+    case ServiceIssue.setup: return "Check your HTTPS endpoint, model and key in Settings."
+    case ServiceIssue.noModels: return "No models are available for this account."
+    case ServiceIssue.revocationUnconfirmed: return "Signed out locally. Check connected apps in ChatGPT settings to confirm disconnection."
+    case ServiceIssue.unavailable(429, _): return "Usage or rate limit reached. Try later or choose another engine."
+    case ServiceIssue.invalid: return "Unable to read this result. Please try again."
+    case ServiceIssue.login: return "Sign in to ChatGPT and choose a model in Settings."
+    case ServiceIssue.unsupportedPair: return "This language pair is unavailable. Choose another engine or language."
+    case ServiceIssue.mainAppRequired: return "Google offline is available in the main app. Choose Apple here for offline translation."
+    case ServiceIssue.missingPack: return "Download the required language packs in the main app first."
     case ServiceIssue.rejected(let code), ServiceIssue.unavailable(let code, _): return "HTTP \(code)"
-    case ServiceIssue.incomplete, ServiceIssue.truncated: return String(localized: "Incomplete response. Try again.")
-    default: return error.localizedDescription
+    case ServiceIssue.incomplete, ServiceIssue.truncated: return "Incomplete response. Try again."
+    default: return "\(error.localizedDescription)"
     }
 }

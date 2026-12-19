@@ -133,6 +133,8 @@
 "Check selection with AI" = "Check selection with AI";
 "Only after a tap. The current online provider receives nearby lines." = "Only after a tap. The current online provider receives nearby lines.";
 "Choose a model" = "Choose a model";
+"Choose a model or set up offline translation" = "Choose a model or set up offline translation";
+"Or drag an image here from another window." = "Or drag an image here from another window.";
 "Start with a saved screenshot or paste some text." = "Start with a saved screenshot or paste some text.";
 "Use Google offline" = "Use Google offline";
 "Google offline" = "Google offline";

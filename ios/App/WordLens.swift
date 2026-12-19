@@ -48,7 +48,7 @@ struct Workspace: View {
     var body: some View {
         TabView(selection: $tab) {
             Tab("Read", systemImage: "text.viewfinder", value: 0) {
-                Home(input: $input, photo: $photo, last: $last)
+                Home(input: $input, photo: $photo, last: $last) { tab = 3 }
                     #if canImport(ScreenCaptureKit)
                     .environmentObject(capture)
                     #endif
@@ -114,6 +114,7 @@ private struct Home: View {
     @Binding var input: ReaderInput?
     @Binding var photo: PhotosPickerItem?
     @Binding var last: CGImage?
+    let openSettings: () -> Void
     @State private var text = ""
     @FocusState private var editing: Bool
 
@@ -121,6 +122,13 @@ private struct Home: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
+                    if (store.prefs.engine == .api && store.prefs.main.model.isEmpty) ||
+                        (store.prefs.engine == .plan && store.prefs.planModel.isEmpty) {
+                        Button(action: openSettings) {
+                            Label("Choose a model or set up offline translation", systemImage: "gearshape")
+                                .multilineTextAlignment(.leading)
+                        }.buttonStyle(.bordered)
+                    }
                     HStack {
                         LanguageMenu(source: true)
                         Spacer()
@@ -149,7 +157,7 @@ private struct Home: View {
                                         capture.issue = nil
                                         input = ReaderInput(image: image)
                                     }
-                                    else { capture.issue = String(localized: "No frame yet. Try again.") }
+                                    else { capture.issue = "No frame yet. Try again." }
                                 }
                             }.buttonStyle(.bordered)
                             Button("Stop screen capture", systemImage: "stop.circle", role: .destructive) { capture.stop() }
@@ -165,9 +173,12 @@ private struct Home: View {
                     .frame(maxWidth: .infinity, alignment: .leading).padding(22)
                     .background(.tint.opacity(0.09), in: RoundedRectangle(cornerRadius: 24))
                     #endif
-                    PhotosPicker(selection: $photo, matching: .images) {
-                        Label("Read a screenshot", systemImage: "photo.on.rectangle")
-                    }.buttonStyle(.bordered)
+                    VStack(alignment: .leading, spacing: 10) {
+                        PhotosPicker(selection: $photo, matching: .images) {
+                            Label("Read a screenshot", systemImage: "photo.on.rectangle")
+                        }.buttonStyle(.bordered)
+                        Text("Or drag an image here from another window.").font(.footnote).foregroundStyle(.secondary)
+                    }
                     Divider()
                     Text("Text").font(.headline)
                     TextField("Type, paste or drop text here", text: $text, axis: .vertical)
