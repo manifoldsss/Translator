@@ -34,7 +34,9 @@ final class TranslationLanguages {
 
     static String systemTarget(Context context) {
         if (Build.VERSION.SDK_INT >= 33) {
-            android.os.LocaleList system = context.getSystemService(android.app.LocaleManager.class).getSystemLocales();
+            android.app.LocaleManager manager = context.getSystemService(android.app.LocaleManager.class);
+            android.os.LocaleList system = manager == null ? Resources.getSystem().getConfiguration().getLocales()
+                    : manager.getSystemLocales();
             for (int i = 0; i < system.size(); i++) {
                 String language = TranslateLanguage.fromLanguageTag(system.get(i).getLanguage());
                 if (language != null) return language;

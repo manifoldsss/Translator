@@ -1,0 +1,7 @@
+<resources>
+    <item type="id" name="engine_llm"/>
+    <item type="id" name="engine_google"/>
+    <item type="id" name="api_address"/>
+    <item type="id" name="api_model"/>
+    <item type="id" name="api_secret"/>
+</resources>

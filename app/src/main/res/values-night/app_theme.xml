@@ -9,13 +9,13 @@
     <color name="app_on_primary">#003829</color>
     <color name="app_primary_container">#00513D</color>
     <color name="app_on_primary_container">#A5F2D4</color>
-    <style name="WordLensAppTheme" parent="@android:style/Theme.Material.NoActionBar">
+    <style name="WordLensBaseTheme" parent="@android:style/Theme.Material.NoActionBar">
         <item name="android:colorAccent">@color/app_primary</item>
         <item name="android:windowBackground">@color/app_surface</item>
         <item name="android:statusBarColor">@color/app_surface</item>
         <item name="android:navigationBarColor">@color/app_container</item>
         <item name="android:windowLightStatusBar">false</item>
-        <item name="android:windowLightNavigationBar">false</item>
         <item name="android:windowActionModeOverlay">true</item>
     </style>
+    <bool name="light_navigation">false</bool>
 </resources>

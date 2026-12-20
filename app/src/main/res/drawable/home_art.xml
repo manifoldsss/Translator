@@ -1,0 +1,12 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="94dp" android:viewportWidth="108" android:viewportHeight="94">
+    <group android:rotation="-12" android:pivotX="35" android:pivotY="37">
+        <path android:fillColor="@color/app_card" android:pathData="M20,10H52Q65,10 65,23V45Q65,58 52,58H31L18,68V58Q6,57 6,45V23Q6,10 20,10Z"/>
+        <path android:strokeColor="@color/app_primary" android:strokeWidth="3.4" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M24,45L33,22H35L44,45M28,38H40"/>
+    </group>
+    <group android:rotation="9" android:pivotX="70" android:pivotY="60">
+        <path android:fillColor="@color/app_primary" android:pathData="M54,34H87Q100,34 100,47V66Q100,79 87,79V89L73,79H54Q41,79 41,66V47Q41,34 54,34Z"/>
+        <path android:strokeColor="@color/app_on_primary" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M69,44L71,48 M58,50H83 M78,50Q74,64 59,69 M63,54Q68,64 82,69"/>
+    </group>
+    <path android:fillColor="@color/app_on_primary_container" android:pathData="M86,4Q87,15 97,16Q87,17 86,28Q85,17 75,16Q85,15 86,4 M24,72Q25,79 32,80Q25,81 24,88Q23,81 16,80Q23,79 24,72"/>
+</vector>

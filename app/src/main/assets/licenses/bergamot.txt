@@ -1,0 +1,51 @@
+WordLens - bundled English / Simplified Chinese translation
+
+The files listed below are distributed under the Mozilla Public License 2.0.
+The license is included as bergamot-MPL-2.0.txt in this directory. The
+application-specific bridge (index.html and offline.js) is part of WordLens.
+
+Bergamot Translator, BrowserMT project and contributors
+@browsermt/bergamot-translator 0.4.9, unmodified files from package/worker/
+  translator-worker.js
+  bergamot-translator-worker.js
+  bergamot-translator-worker.wasm
+Source for the runtime (version embedded in the generated JS: v0.4.5+4917c11):
+https://github.com/browsermt/bergamot-translator/tree/4917c1124e394acd8deb78100b7c81a69999ffe8
+Package with the worker JavaScript source and compiled WebAssembly:
+https://registry.npmjs.org/@browsermt/bergamot-translator/-/bergamot-translator-0.4.9.tgz
+
+Mozilla Firefox Translations models, Mozilla and contributors
+https://github.com/mozilla/translations
+https://firefox.settings.services.mozilla.com/v1/buckets/main/collections/translations-models-v2/records
+English to Simplified Chinese 3.0 and Simplified Chinese to English 3.1
+(base-memory). Unmodified model data and vocabulary files can be obtained
+from assets/bergamot/ in this APK or from the source URLs below. Only
+compression differs. SHA-256 checksums refer to the uncompressed files.
+
+lex.50.50.enzh.s2t.bin
+4a5e5827788060f1d718a8132b69440929387514a045796e9b77f935db68c055
+https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/900beaed-2dba-4a88-ad7c-852ec9e73f6a.zst
+
+srcvocab.enzh.spm
+bd9b65504acc6d9726dd281f7defc2adb7c2c22d0688fe2f84697de25197c8c5
+https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/83278466-fec4-4944-a99d-c2372fa9de88.zst
+
+vocab.zhen.spm
+dff594318ab7d8b7b60b844ab98ebe6b932ae8045fab15235404c787715965b3
+https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/369efa59-d98e-4aa9-8a91-363ba16c3ba7.zst
+
+trgvocab.enzh.spm
+aded6993c36e440284d11cec3f6b8aef9c0e43188a772d80be342a713adf223d
+https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/84236654-1b66-42fc-9ba2-74c37f27e5eb.zst
+
+lex.50.50.zhen.s2t.bin
+8524dd4c93ffd7f0ae7be32f77a7c14fea7cdbbebe34ea6ad0ec368d5ddd8b13
+https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/a2261cbe-7fe7-498d-a128-c08d918b42fc.zst
+
+model.zhen.intgemm.alphas.bin
+5cd149601802fc8a18124a1c1306144dbbedc058630c4ddb2d53aa76fa9c7c06
+https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/8bb74789-fad9-40e0-8f49-d3e017106138.zst
+
+model.enzh.intgemm.alphas.bin
+4e5accc141373565ddc8fa1565bceaa8d0c3482a82cab8131c719ebcc6c2157c
+https://firefox-settings-attachments.cdn.mozilla.net/main-workspace/translations-models-v2/321191b6-2c42-4bca-84ec-b7b074b67bd6.zst

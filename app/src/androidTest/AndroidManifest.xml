@@ -1,0 +1,12 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <instrumentation android:name="app.wordlens.reader.ChatGptChecks"
+        android:targetPackage="app.wordlens.reader" />
+    <instrumentation android:name="app.wordlens.reader.PickerChecks"
+        android:targetPackage="app.wordlens.reader" />
+    <instrumentation android:name="app.wordlens.reader.AudioChecks"
+        android:targetPackage="app.wordlens.reader" />
+    <instrumentation android:name="app.wordlens.reader.AuditChecks"
+        android:targetPackage="app.wordlens.reader" />
+    <instrumentation android:name="app.wordlens.reader.BundledChecks"
+        android:targetPackage="app.wordlens.reader" />
+</manifest>

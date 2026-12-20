@@ -24,15 +24,17 @@ enum AppAppearance {
     }
 
     static AppAppearance selected(Context context) {
-        String saved = Account.prefs(context).getString(PREFERENCE, SYSTEM.name());
+        SharedPreferences prefs = Account.prefs(context);
+        Object saved = prefs.getAll().get(PREFERENCE);
         if (LIGHT.name().equals(saved)) return LIGHT;
         if (DARK.name().equals(saved)) return DARK;
+        if (saved != null && !SYSTEM.name().equals(saved)) prefs.edit().remove(PREFERENCE).apply();
         return SYSTEM;
     }
 
     static Context context(Context base) {
         AppAppearance appearance = selected(base);
-        if (Build.VERSION.SDK_INT >= 31) appearance.syncLaunchTheme(base);
+        appearance.syncLaunchTheme(base);
         if (appearance == SYSTEM) {
             int systemNight = Resources.getSystem().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
             int activityNight = base.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
@@ -53,15 +55,18 @@ enum AppAppearance {
 
     void apply(Activity activity) {
         Account.prefs(activity).edit().putString(PREFERENCE, name()).apply();
-        if (Build.VERSION.SDK_INT >= 31) syncLaunchTheme(activity);
+        syncLaunchTheme(activity);
         activity.recreate();
     }
 
     private void syncLaunchTheme(Context context) {
+        if (Build.VERSION.SDK_INT < 31) return;
         SharedPreferences prefs = Account.prefs(context);
-        if (name().equals(prefs.getString(APPLIED_TO_SYSTEM, SYSTEM.name()))) return;
+        if (name().equals(prefs.getAll().get(APPLIED_TO_SYSTEM))) return;
+        UiModeManager manager = context.getSystemService(UiModeManager.class);
+        if (manager == null) return;
         // MODE_NIGHT_AUTO clears the app-specific override and inherits the system configuration.
-        context.getSystemService(UiModeManager.class).setApplicationNightMode(nightMode);
+        manager.setApplicationNightMode(nightMode);
         prefs.edit().putString(APPLIED_TO_SYSTEM, name()).apply();
     }
 }

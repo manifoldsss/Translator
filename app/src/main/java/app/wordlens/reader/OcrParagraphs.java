@@ -13,10 +13,21 @@ final class OcrParagraphs {
             } else {
                 char last = text.charAt(text.length() - 1);
                 if (last == '\u00ad') text.setLength(text.length() - 1);
-                else if (last != '-' && ",.!?;:%)]}".indexOf(line.charAt(0)) < 0) text.append(' ');
+                else if (needsSpace(last, line.charAt(0))) text.append(' ');
             }
         }
         text.append(line);
+    }
+
+    static boolean needsSpace(char last, char first) {
+        if ("-‑([{（【「『《“‘".indexOf(last) >= 0 || ",.!?;:%)]}，。！？；：、）】」』》”’".indexOf(first) >= 0)
+            return false;
+        return !(compact(last) && compact(first));
+    }
+
+    private static boolean compact(char ch) {
+        return (ch >= 0x3000 && ch <= 0x30ff) || (ch >= 0x3400 && ch <= 0x9fff)
+                || "，。！？；：」』".indexOf(ch) >= 0;
     }
 
     @Override public String toString() { return text.toString(); }

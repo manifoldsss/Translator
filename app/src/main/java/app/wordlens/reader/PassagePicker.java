@@ -30,6 +30,7 @@ import java.util.Collections;
 import java.util.List;
 
 public final class PassagePicker extends AccessibilityService {
+    private final Object bubbleToken = new Object();
     private static PassagePicker connected;
     private final Handler main = new Handler(Looper.getMainLooper());
     private FrameLayout overlay;
@@ -122,6 +123,7 @@ public final class PassagePicker extends AccessibilityService {
     }
     @Override public void onDestroy() { disconnect(); super.onDestroy(); }
     private void disconnect() {
+        BubbleService.showBall(bubbleToken, true);
         if (connected == this) connected = null;
         closeVideoCard();
         dismiss();
@@ -205,7 +207,7 @@ public final class PassagePicker extends AccessibilityService {
         try {
             getSystemService(WindowManager.class).addView(layer, layout);
             overlay = layer;
-            BubbleService.showBall(false);
+            BubbleService.showBall(bubbleToken, false);
             layer.requestFocus();
             main.postDelayed(timeout, 30000);
         } catch (RuntimeException e) {
@@ -236,7 +238,7 @@ public final class PassagePicker extends AccessibilityService {
         if (overlay.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(overlay);
         overlay = null;
         hint = null;
-        BubbleService.showBall(videoCard == null);
+        BubbleService.showBall(bubbleToken, videoCard == null);
     }
 
     private void pick(int x, int y) {
@@ -275,7 +277,7 @@ public final class PassagePicker extends AccessibilityService {
                 startOcr(root, x, y, hit == null ? null : textOf(hit), true);
                 return;
             }
-            String item = webListItemText(hit);
+            String item = webItemText(hit);
             if (item != null) {
                 showResult(item);
                 return;
@@ -351,7 +353,7 @@ public final class PassagePicker extends AccessibilityService {
                         if (overlay != session) return;
                         session.setAlpha(1f);
                         android.graphics.Bitmap screen = android.graphics.Bitmap.wrapHardwareBuffer(buffer, shot.getColorSpace());
-                        if (screen == null) { onFailure(-1); return; }
+                        if (screen == null) { onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); return; }
                         Rect src = new Rect(crop);
                         if (byWindow) src.offset(-bounds.left, -bounds.top);
                         if (!new Rect(0, 0, screen.getWidth(), screen.getHeight()).contains(src)) {
@@ -366,13 +368,13 @@ public final class PassagePicker extends AccessibilityService {
                         screen.recycle();
                         PassageOcr.read(AppLanguage.context(PassagePicker.this), pixels, x - crop.left, y - crop.top, source, dp(16), collectCandidates,
                                 (passage, error) -> finishOcr(session, passage, error));
-                    } catch (RuntimeException e) { onFailure(-1); }
+                    } catch (RuntimeException e) { onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); }
                 }
             };
             try {
                 if (byWindow) takeScreenshotOfWindow(root.getWindowId(), getMainExecutor(), callback);
                 else takeScreenshot(android.view.Display.DEFAULT_DISPLAY, getMainExecutor(), callback);
-            } catch (RuntimeException e) { callback.onFailure(-1); }
+            } catch (RuntimeException e) { callback.onFailure(ERROR_TAKE_SCREENSHOT_INTERNAL_ERROR); }
         };
         if (byWindow) capture.run();
         else main.postDelayed(capture, 100);
@@ -381,11 +383,12 @@ public final class PassagePicker extends AccessibilityService {
     private void finishOcr(FrameLayout session, PassageOcr.Passage passage, String error) {
         if (overlay != session) return;
         recognizing = false;
+        if (!sourceWindowVisible()) { dismiss(); return; }
         if (error != null) pickFailed(error);
         else if (passage == null)
             pickFailed(ui(R.string.no_text_near_tap));
         else if (passage.candidates != null && !GoogleOffline.selected(this)) filterWithLlm(session, passage);
-        else showResult(passage.paragraphs, passage.index, null, false);
+        else showResult(passage.paragraphs, passage.index, null, false, passage.correction);
     }
 
     private void filterWithLlm(FrameLayout session, PassageOcr.Passage passage) {
@@ -402,13 +405,14 @@ public final class PassagePicker extends AccessibilityService {
                 account = Account.load(context);
                 if (account != null) {
                     TranslationLanguages languages = TranslationLanguages.load(context);
-                    boolean includeTranslation = TranslationPreference.load(context).isDefault();
+                    boolean includeTranslation = !TranslationLanguages.AUTO.equals(languages.source)
+                            && TranslationPreference.load(context).isDefault();
                     Journal journal = Journal.get(context);
                     int revision = journal.cacheRevision();
                     List<String> key = passage.candidates.cacheKey(account, languages);
                     key.add(Boolean.toString(includeTranslation));
                     result = journal.recentSelection(key);
-                    if (result == null) {
+                    if (result == null && BackupPlan.pausedUntil(context, account) == 0) {
                         main.post(() -> {
                             if (selectionJob == job && overlay == session) {
                                 retryHint(ui(includeTranslation ? R.string.picker_llm_filtering : R.string.picker_llm_selecting));
@@ -417,12 +421,13 @@ public final class PassagePicker extends AccessibilityService {
                         String input = passage.candidates.input().toString();
                         result = passage.candidates.parse(
                                 job.selectPassage(context, account, input, languages, includeTranslation), includeTranslation);
+                        job.checkCancelled();
                         journal.rememberSelection(key, result, revision);
                         if (includeTranslation) {
                             String source = languages.identifySource(context, result.text);
                             journal.save(account.base, account.model, result.text,
                                     LookupContent.Session.key(-1, false, false, result.text) + "/" + source + "/" + languages.target,
-                                    result.translation, job);
+                                    result.translation, job, false, revision);
                             journal.rememberResult(LookupContent.recentKey(account.base, account.model, languages,
                                     result.text, -1, false, false, TranslationPreference.DEFAULT), result.translation, revision);
                         } else {
@@ -431,24 +436,28 @@ public final class PassagePicker extends AccessibilityService {
                     }
                 }
             } catch (Exception e) {
+                if (e instanceof Completion.Unavailable)
+                    BackupPlan.pause(context, account, (Completion.Unavailable) e);
                 if (account != null && (job.inputTokens >= 0 || job.outputTokens >= 0)) {
                     try { Journal.get(context).recordUsage(account.base, account.model, job); }
                     catch (android.database.SQLException ignored) { }
                 }
             }
             OcrCandidates.Pick picked = result;
+            OcrCorrection correction = picked == null || picked.text.equals(passage.paragraphs.get(passage.index))
+                    ? passage.correction : passage.candidates.correctionFor(picked);
             main.post(() -> {
                 if (selectionJob != job || overlay != session) return;
                 selectionJob = null;
                 if (!sourceWindowVisible()) { dismiss(); return; }
                 if (picked == null) {
                     Toast.makeText(context, ui(R.string.picker_llm_local), Toast.LENGTH_SHORT).show();
-                    showResult(passage.paragraphs, passage.index, null, true);
+                    showResult(passage.paragraphs, passage.index, null, true, passage.correction);
                     return;
                 }
                 List<String> paragraphs = new java.util.ArrayList<>(passage.paragraphs);
                 paragraphs.set(passage.index, picked.text);
-                showResult(paragraphs, passage.index, picked.translation, false);
+                showResult(paragraphs, passage.index, picked.translation, false, correction);
             });
         }, "wordlens-passage-selection").start();
     }
@@ -479,6 +488,7 @@ public final class PassagePicker extends AccessibilityService {
     private static boolean usesVisibleItemBounds(CharSequence packageName) {
         if (packageName == null) return false;
         switch (packageName.toString()) {
+            case "com.instagram.android":
             case "com.google.android.youtube":
             case "com.twitter.android":
             case "com.zhiliaoapp.musically":
@@ -534,13 +544,15 @@ public final class PassagePicker extends AccessibilityService {
     }
 
     private void showResult(String text) {
-        showResult(Collections.singletonList(text), 0, null, false);
+        showResult(Collections.singletonList(text), 0, null, false, null);
     }
 
-    private void showResult(List<String> paragraphs, int index, String translation, boolean confirm) {
+    private void showResult(List<String> paragraphs, int index, String translation, boolean confirm,
+                            OcrCorrection correction) {
         try {
-            if (youtube) showVideoCard(paragraphs, index, translation, confirm);
-            else startActivity(PassageResultActivity.intent(this, paragraphs, index, translation, confirm));
+            if (youtube) showVideoCard(paragraphs, index, translation, confirm, correction);
+            else startActivity(PassageResultActivity.intent(this, paragraphs, index, translation, confirm, correction)
+                    .putExtra(PassageResultActivity.FROM_PICKER, true));
         } catch (android.content.ActivityNotFoundException | SecurityException | WindowManager.BadTokenException e) {
             pickFailed(ui(R.string.card_failed));
             return;
@@ -548,11 +560,15 @@ public final class PassagePicker extends AccessibilityService {
         dismiss();
     }
 
-    private void showVideoCard(List<String> paragraphs, int index, String translation, boolean confirm) {
+    private void showVideoCard(List<String> paragraphs, int index, String translation, boolean confirm,
+                               OcrCorrection correction) {
         LookupCard card = new LookupCard(AppLanguage.context(this), this::closeVideoCard);
         LookupContent content = new LookupContent(card.panel, () -> {
             closeVideoCard();
             startActivity(SettingsActivity.llmIntent(this).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }, () -> {
+            closeVideoCard();
+            open();
         });
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(-1, -1,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, 0, PixelFormat.TRANSLUCENT);
@@ -568,9 +584,10 @@ public final class PassagePicker extends AccessibilityService {
         });
         getSystemService(WindowManager.class).addView(card.root, params);
         videoCard = card.root;
+        BubbleService.showBall(bubbleToken, false);
         videoContent = content;
         card.root.requestFocus();
-        content.beginPicked(paragraphs, index, false, confirm, translation);
+        content.beginPicked(paragraphs, index, false, confirm, translation, correction);
     }
 
     private void closeVideoCard() {
@@ -580,7 +597,7 @@ public final class PassagePicker extends AccessibilityService {
         videoContent.detach(true);
         videoContent = null;
         if (closing.isAttachedToWindow()) getSystemService(WindowManager.class).removeViewImmediate(closing);
-        BubbleService.showBall(overlay == null);
+        BubbleService.showBall(bubbleToken, overlay == null);
     }
 
     private boolean sourceWindowVisible() {
@@ -617,16 +634,17 @@ public final class PassagePicker extends AccessibilityService {
         return trimmed;
     }
 
-    private static String webListItemText(AccessibilityNodeInfo hit) {
-        // Chromium supplies a semantic boundary for <li>, even with nested inline formatting.
+    static String webItemText(AccessibilityNodeInfo hit) {
+        // Use the nearest semantic container. Wrapped links can span multiple visual lines.
         AccessibilityNodeInfo node = hit;
         for (int depth = 0; node != null && depth < 24; depth++, node = node.getParent()) {
             if (isProtected(node) || node.isScrollable()) return null;
             String role = String.valueOf(node.getExtras().getCharSequence(CHROME_ROLE));
-            if ("list".equals(role)) return null;
-            if ("listItem".equals(role)) {
+            if ("list".equals(role) || "rootWebArea".equals(role) || "button".equals(role)
+                    || "checkBox".equals(role)) return null;
+            if ("paragraph".equals(role) || "listItem".equals(role)) {
                 StringBuilder content = new StringBuilder();
-                if (!appendWebListText(node, content, true, new int[]{128})) return null;
+                if (!appendWebText(node, content, true, new int[]{128})) return null;
                 String text = content.toString();
                 return text.isEmpty() || isChrome(text) ? null : text;
             }
@@ -634,8 +652,8 @@ public final class PassagePicker extends AccessibilityService {
         return null;
     }
 
-    private static boolean appendWebListText(AccessibilityNodeInfo node, StringBuilder content,
-                                             boolean itemRoot, int[] remaining) {
+    private static boolean appendWebText(AccessibilityNodeInfo node, StringBuilder content,
+                                         boolean itemRoot, int[] remaining) {
         if (--remaining[0] < 0) return false;
         if (!node.isVisibleToUser() || isProtected(node)) return true;
         String role = String.valueOf(node.getExtras().getCharSequence(CHROME_ROLE));
@@ -645,13 +663,13 @@ public final class PassagePicker extends AccessibilityService {
         int children = node.getChildCount();
         for (int i = 0; i < children; i++) {
             AccessibilityNodeInfo child = node.getChild(i);
-            if (child != null && !appendWebListText(child, content, false, remaining)) return false;
+            if (child == null || !appendWebText(child, content, false, remaining)) return false;
         }
         if (children != 0) return true;
         String part = textOf(node);
         if (part == null) return true;
         part = part.trim();
-        if (content.length() > 0 && ",.!?;:%)]}，。！？；：、）】".indexOf(part.charAt(0)) < 0) {
+        if (content.length() > 0 && OcrParagraphs.needsSpace(content.charAt(content.length() - 1), part.charAt(0))) {
             content.append(' ');
         }
         content.append(part);
@@ -700,7 +718,7 @@ public final class PassagePicker extends AccessibilityService {
      */
     private String bodyAt(AccessibilityNodeInfo root, int x, int y) {
         java.util.ArrayList<AccessibilityNodeInfo> found = new java.util.ArrayList<>();
-        collectBodies(root, found, 0);
+        collectBodies(root, found, x, y, 0);
         Rect r = new Rect();
         AccessibilityNodeInfo best = null;
         long bestArea = Long.MAX_VALUE;
@@ -717,15 +735,19 @@ public final class PassagePicker extends AccessibilityService {
         return text == null || text.trim().isEmpty() ? null : text.trim();
     }
 
-    private void collectBodies(AccessibilityNodeInfo node, java.util.List<AccessibilityNodeInfo> out, int depth) {
+    private void collectBodies(AccessibilityNodeInfo node, java.util.List<AccessibilityNodeInfo> out,
+                               int x, int y, int depth) {
         if (node == null || depth > 40 || out.size() > 200) return;
         // 受保护子树整棵跳过，不再向下钻
         if (isProtected(node)) return;
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        if (!bounds.isEmpty() && !bounds.contains(x, y)) return;
         String id = node.getViewIdResourceName();
         if (id != null && BODY_ID.matcher(id).matches() && node.isVisibleToUser()) out.add(node);
         for (int i = 0; i < node.getChildCount(); i++) {
             AccessibilityNodeInfo child = node.getChild(i);
-            if (child != null) collectBodies(child, out, depth + 1);
+            if (child != null) collectBodies(child, out, x, y, depth + 1);
         }
     }
 

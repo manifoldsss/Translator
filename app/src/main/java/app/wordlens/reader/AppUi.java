@@ -34,8 +34,14 @@ final class AppUi {
         onPrimaryContainer = context.getColor(R.color.app_on_primary_container);
     }
 
-    int dp(int size) {
+    int dp(int size) { return dp(context, size); }
+
+    static int dp(Context context, int size) {
         return Math.round(size * context.getResources().getDisplayMetrics().density);
+    }
+
+    static void markHeading(TextView heading) {
+        if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
     }
 
     LinearLayout column() {
@@ -106,7 +112,7 @@ final class AppUi {
     TextView section(LinearLayout parent, int title, int gap) {
         TextView heading = text(context.getText(title), 14, primary, true);
         heading.setPadding(dp(4), 0, dp(4), dp(7));
-        if (android.os.Build.VERSION.SDK_INT >= 28) heading.setAccessibilityHeading(true);
+        markHeading(heading);
         add(parent, heading, gap);
         return heading;
     }
@@ -138,6 +144,63 @@ final class AppUi {
         return item.summary;
     }
 
+    LinearLayout group(LinearLayout parent, int heading, int gap) {
+        if (heading != 0) section(parent, heading, gap);
+        LinearLayout box = column();
+        box.setBackground(shape(card, 22));
+        box.setClipToOutline(true);
+        add(parent, box, heading == 0 ? gap : 0);
+        return box;
+    }
+
+    void divider(LinearLayout group, int inset) {
+        View line = new View(context);
+        line.setBackgroundColor(outline);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1);
+        lp.setMarginStart(dp(inset));
+        lp.setMarginEnd(dp(16));
+        group.addView(line, lp);
+    }
+
+    TextView option(LinearLayout group, int glyph, int title, CharSequence detail, View.OnClickListener click) {
+        if (group.getChildCount() > 0) divider(group, 56);
+        Row item = createRow();
+        item.bind(context.getText(title), detail);
+        item.summary.setMaxLines(Integer.MAX_VALUE);
+        item.summary.setEllipsize(null);
+        item.view.setMinimumHeight(dp(detail == null ? 56 : 72));
+        item.view.setBackground(interactive(android.graphics.Color.TRANSPARENT, 0));
+        LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(dp(23), dp(23));
+        iconSize.setMarginEnd(dp(17));
+        item.view.addView(icon(glyph, primary), 0, iconSize);
+        item.view.setOnClickListener(click);
+        item.view.setFocusable(true);
+        group.addView(item.view);
+        return item.summary;
+    }
+
+    android.widget.Switch toggle(LinearLayout group, int title, int message, boolean checked) {
+        if (group.getChildCount() > 0) divider(group, 16);
+        android.widget.Switch control = new android.widget.Switch(context);
+        control.setText(title);
+        control.setTextSize(16);
+        control.setTextColor(ink);
+        control.setPadding(dp(16), dp(8), dp(16), dp(4));
+        control.setSwitchPadding(dp(10));
+        control.setMinHeight(dp(50));
+        control.setChecked(checked);
+        group.addView(control);
+        description(group, message);
+        return control;
+    }
+
+    void description(LinearLayout parent, int message) {
+        TextView note = text(context.getText(message), 14, muted, false);
+        note.setLineSpacing(dp(2), 1f);
+        note.setPadding(dp(16), 0, dp(16), dp(14));
+        parent.addView(note);
+    }
+
     Row createRow() {
         LinearLayout row = new LinearLayout(context);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -151,6 +214,13 @@ final class AppUi {
         summary.setMaxLines(2);
         summary.setEllipsize(TextUtils.TruncateAt.END);
         summary.setPadding(0, dp(3), 0, 0);
+        summary.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) { }
+            public void afterTextChanged(android.text.Editable text) { }
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+                summary.setVisibility(TextUtils.isEmpty(text) ? View.GONE : View.VISIBLE);
+            }
+        });
         labels.addView(summary);
         row.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(icon(R.drawable.app_forward, muted), new LinearLayout.LayoutParams(dp(24), dp(24)));
@@ -170,7 +240,6 @@ final class AppUi {
         void bind(CharSequence title, CharSequence detail) {
             name.setText(title);
             summary.setText(detail);
-            summary.setVisibility(TextUtils.isEmpty(detail) ? View.GONE : View.VISIBLE);
         }
     }
 }

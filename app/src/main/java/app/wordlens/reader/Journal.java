@@ -9,6 +9,7 @@ import android.util.LruCache;
 import java.util.List;
 
 final class Journal extends SQLiteOpenHelper {
+    static final int HISTORY_LIMIT = 100;
     private static final int RECENT_LIMIT = 5;
     private static Journal instance;
     private final LruCache<List<String>, String> recent = new LruCache<>(RECENT_LIMIT);
@@ -48,14 +49,24 @@ final class Journal extends SQLiteOpenHelper {
         if (instance == null) instance = new Journal(c.getApplicationContext());
         return instance;
     }
-    private Journal(Context c) { super(c, "lookups.db", null, 2); }
+    private Journal(Context c) { this(c, "lookups.db"); }
+    Journal(Context c, String name) { super(c, name, null, 3); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE history(id INTEGER PRIMARY KEY, base TEXT, model TEXT, source TEXT, mode TEXT, answer TEXT, at INTEGER, UNIQUE(base,model,source,mode))");
         db.execSQL("CREATE TABLE usage(base TEXT,model TEXT,input INTEGER,output INTEGER,unknowns INTEGER,PRIMARY KEY(base,model))");
         createFavorites(db);
+        addVersions(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int from,int to) {
         if (from < 2) createFavorites(db);
+        if (from < 3) addVersions(db);
+    }
+
+    private void addVersions(SQLiteDatabase db) {
+        // Existing rows have the empty version. Every subsequent replacement gets a new UUID.
+        db.execSQL("ALTER TABLE history ADD COLUMN version TEXT NOT NULL DEFAULT ''");
+        db.execSQL("ALTER TABLE favorites ADD COLUMN version TEXT NOT NULL DEFAULT ''");
+        db.execSQL("CREATE INDEX favorite_order ON favorites(at DESC,id DESC)");
     }
 
     private void createFavorites(SQLiteDatabase db) {
@@ -67,6 +78,7 @@ final class Journal extends SQLiteOpenHelper {
     void favorite(String word, String source, int offset, String answer, String engine, String target) {
         ContentValues row = new ContentValues();
         row.put("word", word);
+        row.put("version", java.util.UUID.randomUUID().toString());
         row.put("source", source);
         row.put("offset", offset);
         row.put("answer", answer);
@@ -76,16 +88,14 @@ final class Journal extends SQLiteOpenHelper {
         getWritableDatabase().replaceOrThrow("favorites", null, row);
     }
 
-    void removeFavorite(long id) {
-        getWritableDatabase().delete("favorites", "id=?", new String[]{Long.toString(id)});
+    synchronized boolean remove(boolean favorite, long id, String version) {
+        int removed = getWritableDatabase().delete(favorite ? "favorites" : "history",
+                "id=? AND version=?", new String[]{Long.toString(id), version});
+        if (!favorite && removed != 0) invalidateRecent();
+        return removed != 0;
     }
 
-    void removeHistory(long id) {
-        getWritableDatabase().delete("history", "id=?", new String[]{Long.toString(id)});
-        invalidateRecent();
-    }
-
-    void clearHistory() {
+    synchronized void clearHistory() {
         getWritableDatabase().delete("history", null, null);
         invalidateRecent();
     }
@@ -94,17 +104,21 @@ final class Journal extends SQLiteOpenHelper {
             return c.moveToFirst()?c.getString(0):null;
         }
     }
-    void save(String base,String model,String source,String mode,String answer,Completion request) {
+    synchronized void save(String base, String model, String source, String mode, String answer,
+                           Completion request, boolean offline, int revision) throws java.io.IOException {
+        request.checkCancelled();
+        if (cacheRevision() != revision) return;
         SQLiteDatabase db=getWritableDatabase();
         db.beginTransaction();
         try {
             ContentValues v=new ContentValues();
             v.put("base",base); v.put("model",model); v.put("source",source);
+            v.put("version", java.util.UUID.randomUUID().toString());
             v.put("mode",mode); v.put("answer",answer); v.put("at",System.currentTimeMillis());
             db.replaceOrThrow("history",null,v);
-            db.execSQL("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT 100)");
-            if (request != null) recordUsage(db, base, model, request);
-            db.setTransactionSuccessful();
+            db.execSQL("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY id DESC LIMIT " + HISTORY_LIMIT + ")");
+            if (!offline) recordUsage(db, base, model, request);
+            request.commit(db);
         } finally { db.endTransaction(); }
     }
 

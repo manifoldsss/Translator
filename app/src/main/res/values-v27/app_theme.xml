@@ -1,0 +1,5 @@
+<resources>
+    <style name="WordLensAppTheme" parent="@style/WordLensBaseTheme">
+        <item name="android:windowLightNavigationBar">@bool/light_navigation</item>
+    </style>
+</resources>

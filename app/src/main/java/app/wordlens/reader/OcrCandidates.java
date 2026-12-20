@@ -6,7 +6,6 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
 
@@ -63,8 +62,10 @@ final class OcrCandidates {
         }
         if (closest == null || above == null || below == null || above == below
                 || aboveGap > 2 * tolerance || belowGap > 2 * tolerance) return null;
-        lines.sort(Comparator.comparingInt((Text.Line line) -> line.getBoundingBox().centerY())
-                .thenComparingInt(line -> line.getBoundingBox().left));
+        java.util.Collections.sort(lines, (a, b) -> {
+            int order = Integer.compare(a.getBoundingBox().centerY(), b.getBoundingBox().centerY());
+            return order != 0 ? order : Integer.compare(a.getBoundingBox().left, b.getBoundingBox().left);
+        });
         int index = lines.indexOf(closest);
         int height = Math.max(1, closest.getBoundingBox().height());
         int start = index, end = index + 1;
@@ -118,6 +119,7 @@ final class OcrCandidates {
         JSONArray groups = result.getJSONArray("paragraphs");
         StringBuilder text = new StringBuilder();
         StringBuilder translation = new StringBuilder();
+        int[] selectedGroups = new int[lines.size()];
         boolean containsAnchor = false;
         int last = 0;
         for (int p = 0; p < groups.length(); p++) {
@@ -137,6 +139,7 @@ final class OcrCandidates {
                     throw new JSONException("A paragraph crosses a visible break");
                 last = id;
                 containsAnchor |= id == anchor + 1;
+                selectedGroups[id - 1] = p + 1;
                 selected.append(lines.get(id - 1).getText().trim());
             }
             if (p > 0) text.append("\n\n");
@@ -147,14 +150,35 @@ final class OcrCandidates {
             }
         }
         if (!containsAnchor || translation.length() > 12000) throw new JSONException("Invalid selection result");
-        return new Pick(text.toString(), includeTranslation ? translation.toString() : null);
+        return new Pick(text.toString(), includeTranslation ? translation.toString() : null, selectedGroups);
+    }
+
+    // Reuse the line IDs from the existing response. Only the current page supplies geometry.
+    OcrCorrection correctionFor(Pick pick) {
+        List<OcrSegmenter.Box> boxes = new ArrayList<>();
+        List<List<OcrSegmenter.Box>> groups = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            Text.Line line = lines.get(i);
+            Rect b = line.getBoundingBox();
+            String text = line.getText().trim();
+            OcrSegmenter.Box box = new OcrSegmenter.Box(text, b.left, b.top, b.right, b.bottom, i,
+                    OcrItem.isSocialMarker(text));
+            boxes.add(box);
+            int group = pick.selectedGroups[i];
+            if (group == 0) continue;
+            if (group > groups.size()) groups.add(new ArrayList<>());
+            groups.get(group - 1).add(box);
+        }
+        return OcrCorrection.create(boxes, groups, pick.text);
     }
 
     static final class Pick {
         final String text, translation;
-        Pick(String text, String translation) {
+        final int[] selectedGroups;
+        Pick(String text, String translation, int[] selectedGroups) {
             this.text = text;
             this.translation = translation;
+            this.selectedGroups = selectedGroups;
         }
     }
 }

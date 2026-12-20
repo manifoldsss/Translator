@@ -1,61 +1,43 @@
 package app.wordlens.reader;
 
-import android.app.Activity;
-import android.app.AlertDialog;
 import android.database.Cursor;
-import android.widget.LinearLayout;
+import java.util.ArrayList;
+import java.util.List;
 
 final class FavoritesPage {
-    private final Activity host;
-    private final Panel panel;
-    private final Journal journal;
+    static final int PAGE = 30;
 
-    FavoritesPage(Activity host, Panel panel) {
-        this.host = host;
-        this.panel = panel;
-        journal = Journal.get(host);
-    }
-
-    void render() {
-        panel.body.removeAllViews();
-        try (Cursor rows = journal.getReadableDatabase().rawQuery(
-                "SELECT id,word,source,answer,engine FROM favorites ORDER BY at DESC,id DESC", null)) {
-            if (rows.getCount() == 0) panel.app.emptyState(panel.body, R.drawable.app_book,
-                    R.string.words_empty_title, R.string.favorite_help);
+    static List<HistoryPage.Entry> read(Journal journal, int offset) {
+        List<HistoryPage.Entry> result = new ArrayList<>();
+        String sql = "SELECT id,word,substr(answer,1,1024),target,version FROM favorites "
+                + "ORDER BY at DESC,id DESC LIMIT ? OFFSET ?";
+        try (Cursor rows = journal.getReadableDatabase().rawQuery(sql,
+                new String[]{String.valueOf(PAGE), String.valueOf(offset)})) {
             while (rows.moveToNext()) {
-                long id = rows.getLong(0);
-                String word = rows.getString(1), source = rows.getString(2), answer = rows.getString(3);
-                String engine = rows.getString(4);
-                panel.app.row(panel.body, word, summary(answer),
-                        v -> showWord(id, word, source, answer, engine));
+                result.add(new HistoryPage.Entry(rows.getLong(0), rows.getString(1),
+                        rows.getString(3) + " · " + summary(rows.getString(2)), rows.getString(4)));
             }
         }
+        return result;
     }
 
-    private static String summary(String answer) {
-        String firstMeaning = "";
+    static String summary(String answer) {
+        String first = "", meaning = "";
         for (String line : answer.split("\\R")) {
             String text = line.trim();
-            if (text.startsWith("义项：")) return text.substring(3).trim();
-            if (firstMeaning.isEmpty() && !text.isEmpty() && !text.startsWith("音标：")
-                    && !text.startsWith("词性：") && !(text.startsWith("/") && text.endsWith("/"))) {
-                firstMeaning = text;
+            if (text.isEmpty() || text.matches("(?i)^(音标|词性|美|英|IPA|pronunciation|part of speech)\\s*[:：/].*")
+                    || (text.startsWith("/") && text.endsWith("/"))) continue;
+            int split = text.indexOf('：');
+            if (split < 0) split = text.indexOf(':');
+            if (split >= 0) {
+                String field = text.substring(0, split).trim();
+                String value = text.substring(split + 1).trim();
+                if (value.isEmpty()) continue;
+                if (field.matches("(?i)此处义|此处|语境义|此处含义|in context|meaning in context")) return HistoryPage.shorten(value);
+                if (field.matches("(?i)义项|释义|meaning|definition") && meaning.isEmpty()) meaning = value;
             }
+            if (first.isEmpty()) first = text;
         }
-        return firstMeaning.isEmpty() ? answer.trim() : firstMeaning;
-    }
-
-    private void showWord(long id, String word, String source, String answer, String engine) {
-        AlertDialog.Builder dialog = new AlertDialog.Builder(host).setTitle(word)
-                .setMessage(source + "\n\n" + answer)
-                .setNegativeButton(R.string.favorite_remove, (d, which) -> { journal.removeFavorite(id); render(); })
-                .setPositiveButton(R.string.close, null);
-        if (GoogleOffline.NAME.equals(engine)) {
-            LinearLayout attribution = new LinearLayout(host);
-            attribution.setPadding(panel.dp(24), 0, panel.dp(24), 0);
-            GoogleOffline.showAttribution(attribution);
-            dialog.setView(attribution);
-        }
-        dialog.show();
+        return HistoryPage.shorten(meaning.isEmpty() ? first : meaning);
     }
 }

@@ -9,10 +9,11 @@ import java.util.regex.Pattern;
 
 final class OcrSegmenter {
     static final int MAX_PARAGRAPH_LENGTH = 6000;
+    static final int BLOCKED = -2;
 
     private static final Pattern SENTENCE_END = Pattern.compile("[.!?。！？][’”\")\\]]*$");
-    private static final Comparator<Box> READING_ORDER = Comparator
-            .comparingInt((Box box) -> box.top).thenComparingInt(box -> box.left);
+    private static final Comparator<Box> READING_ORDER = (a, b) ->
+            a.top == b.top ? Integer.compare(a.left, b.left) : Integer.compare(a.top, b.top);
 
     static final class Box {
         final String text;
@@ -56,12 +57,15 @@ final class OcrSegmenter {
         Box anchor = clickedLine >= 0 && clickedLine < boxes.size() ? boxes.get(clickedLine) : null;
         Map<Integer, List<Box>> blocks = new LinkedHashMap<>();
         for (Box box : boxes) {
-            if (!box.text.isEmpty()) blocks.computeIfAbsent(box.block, key -> new ArrayList<>()).add(box);
+            if (box.text.isEmpty()) continue;
+            List<Box> group = blocks.get(box.block);
+            if (group == null) blocks.put(box.block, group = new ArrayList<>());
+            group.add(box);
         }
 
         List<List<Box>> paragraphs = new ArrayList<>();
         for (List<Box> block : blocks.values()) splitBlock(block, paragraphs);
-        paragraphs.sort(Comparator.comparing(paragraph -> paragraph.get(0), READING_ORDER));
+        java.util.Collections.sort(paragraphs, (a, b) -> READING_ORDER.compare(a.get(0), b.get(0)));
         joinInlineFragments(paragraphs);
         joinWrappedBlocks(paragraphs, boxes, boundedItem);
 
@@ -77,7 +81,12 @@ final class OcrSegmenter {
         long best = Long.MAX_VALUE;
         for (int i = 0; i < boxes.size(); i++) {
             Box box = boxes.get(i);
-            if (box.excluded || box.text.isEmpty()) continue;
+            if (box.excluded) {
+                // An explicit hit on a control must not fall through to a nearby paragraph.
+                if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) return BLOCKED;
+                continue;
+            }
+            if (box.text.isEmpty()) continue;
             long dx = Math.max(0, Math.max(box.left - x, x - box.right));
             long dy = Math.max(0, Math.max(box.top - y, y - box.bottom));
             long distance = dx * dx + dy * dy;
@@ -106,7 +115,7 @@ final class OcrSegmenter {
     }
 
     private static void splitBlock(List<Box> block, List<List<Box>> paragraphs) {
-        block.sort(READING_ORDER);
+        java.util.Collections.sort(block, READING_ORDER);
         int pitch = typicalPitch(block);
         List<Box> paragraph = null;
         Box previous = null;
@@ -134,7 +143,7 @@ final class OcrSegmenter {
             int pitch = b.centerY() - a.centerY();
             if (pitch >= height && pitch <= 2.4 * height) pitches.add(pitch);
         }
-        pitches.sort(Integer::compare);
+        java.util.Collections.sort(pitches);
         return pitches.size() >= 3 ? pitches.get((pitches.size() - 1) / 2) : 0;
     }
 
@@ -182,18 +191,27 @@ final class OcrSegmenter {
                 paragraphs.remove(i);
             }
         }
-        paragraphs.sort(Comparator.comparing(paragraph -> paragraph.get(0), READING_ORDER));
+        java.util.Collections.sort(paragraphs, (a, b) -> READING_ORDER.compare(a.get(0), b.get(0)));
     }
 
     private static void joinWrappedBlocks(List<List<Box>> paragraphs, List<Box> boxes, boolean boundedItem) {
         for (int i = 1; i < paragraphs.size();) {
             List<Box> before = paragraphs.get(i - 1), after = paragraphs.get(i);
+            Box a = before.get(before.size() - 1), b = after.get(0);
+            int height = Math.max(a.height(), b.height());
+            // Once the item is isolated, two tightly spaced lines can be a wrap even
+            // when ML Kit puts each in its own block and there is no third line.
+            if (boundedItem && a.block != b.block && b.top >= a.bottom
+                    && b.top - a.bottom <= .5 * height && Math.abs(a.left - b.left) <= .65 * height
+                    && a.width() >= 7 * height && Math.min(a.height(), b.height()) >= .60 * height
+                    && !endsSentence(a)) {
+                before.addAll(paragraphs.remove(i));
+                continue;
+            }
             if (!alignedContinuation(before, after, boxes)) {
                 i++;
                 continue;
             }
-            Box a = before.get(before.size() - 1), b = after.get(0);
-            int height = Math.max(a.height(), b.height());
             int pitch = b.centerY() - a.centerY();
             boolean previousWrap = before.size() >= 2
                     && sameRhythm(before.get(before.size() - 2), a, pitch, height);
@@ -265,10 +283,17 @@ final class OcrSegmenter {
         Box a = before.get(before.size() - 1), b = after.get(0);
         int height = Math.max(a.height(), b.height());
         int gap = b.top - a.bottom;
-        if (a.block == b.block || before.size() + after.size() < 3 || gap < 0 || gap > .65 * height
+        if (a.block == b.block || before.size() + after.size() < 3 || gap < 0 || gap > .75 * height
                 || Math.abs(a.left - b.left) > .35 * height
                 || Math.min(a.height(), b.height()) < .8 * height
-                || !Character.isLowerCase(b.text.codePointAt(0)) || endsSentence(a)) return false;
+                || endsSentence(a)) return false;
+        // A final proper noun can wrap into its own OCR block. Require an established
+        // line rhythm and a full preceding line; never pull in an arbitrary heading.
+        boolean tail = before.size() >= 2 && after.size() == 1 && b.width() <= 5 * height
+                && a.width() >= 10 * height && b.text.indexOf(' ') < 0
+                && Character.isUpperCase(b.text.codePointAt(0))
+                && sameRhythm(before.get(before.size() - 2), a, b.centerY() - a.centerY(), height);
+        if (!tail && (gap > .65 * height || !Character.isLowerCase(b.text.codePointAt(0)))) return false;
         for (Box box : boxes) {
             if (box.excluded && box.centerY() > a.centerY() && box.centerY() < b.centerY()) return false;
         }

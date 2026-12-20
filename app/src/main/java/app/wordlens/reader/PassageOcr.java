@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import com.google.android.gms.common.moduleinstall.ModuleInstall;
+import com.google.android.gms.tasks.Tasks;
 import com.google.mlkit.vision.common.InputImage;
 import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognizer;
@@ -21,11 +22,9 @@ import java.util.regex.Pattern;
 
 final class PassageOcr {
     static final int SHORT_LIMIT = 500;
-    private static final int LATIN_OCR_WIDTH = 864;
+    private static final int LATIN_OCR_WIDTH = 800;
     private static final long SNAPSHOT_TTL_MS = 8000;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static volatile Snapshot lastSnapshot;
-    private static final Runnable EXPIRE_SNAPSHOT = () -> lastSnapshot = null;
     private static final Pattern POST_METRICS = Pattern.compile(
             "(?i)[·•]\\s*[0-9]+\\s*[smhdw]"
                     + "|(?:[·•]\\s*)?[0-9]+\\s*[smhdw]\\s*[·•]\\s*[0-9.,]+[kmb]?\\s+views?"
@@ -36,6 +35,9 @@ final class PassageOcr {
                     + "(?:\\h*[·•⋅]\\h*|(?:\\h+[\\p{L}\\p{M}\\p{N}_]{1,16})?"
                     + "\\h*(?:\\.{2,}|…)\\h*[·•⋅]?\\h*)"
                     + "[0-9]{1,3}\\h*[smhdwy](?:\\h+[0-9:⋮…]{1,4}){0,2}\\h*[⋮…:]?");
+    private static final Pattern NOISY_HEADER = Pattern.compile(
+            "(?iu).{0,55}\\h@[\\p{L}\\p{N}_.-]+(?:\\h+\\w{1,16})?[.:…·•⋅\\h]{2,}"
+                    + "\\d{1,3}\\h*[smhdwy](?:\\h+(?:[0-9:⋮…]{1,4}|[\\p{L}\\p{S}]{1,2}))?");
     private static final Pattern NON_WORD = Pattern.compile("(?:[^\\p{L}\\p{M}\\p{N}]|[\\uFE0E\\uFE0F])+");
     interface Result {
         void accept(Passage passage, String error);
@@ -45,98 +47,165 @@ final class PassageOcr {
         final List<String> paragraphs;
         final int index;
         final OcrCandidates candidates;
+        final OcrCorrection correction;
 
         Passage(List<String> paragraphs, int index) {
-            this(paragraphs, index, null);
+            this(paragraphs, index, null, null);
         }
 
-        Passage(List<String> paragraphs, int index, OcrCandidates candidates) {
+        Passage(List<String> paragraphs, int index, OcrCandidates candidates, OcrCorrection correction) {
             this.paragraphs = paragraphs;
             this.index = index;
             this.candidates = candidates;
+            this.correction = correction;
         }
+    }
+
+    // Bitmap work and model inference share one worker. Release is ordered after every in-flight read.
+    private static final java.util.concurrent.ScheduledThreadPoolExecutor WORKER =
+            new java.util.concurrent.ScheduledThreadPoolExecutor(1,
+                    r -> new Thread(r, "wordlens-ocr"));
+    private static TextRecognizer latin;
+    private static java.util.concurrent.ScheduledFuture<?> release, expire;
+    private static Snapshot lastSnapshot;
+    private static final Passage BLOCKED = new Passage(java.util.Collections.emptyList(), -1);
+
+    static {
+        WORKER.setRemoveOnCancelPolicy(true);
     }
 
     static void read(Context context, Bitmap pixels, int x, int y, String source, int tolerance,
                      boolean collectCandidates, Result result) {
         OcrScripts script = OcrScripts.selected(context);
-        String prerequisite = script.prerequisiteError(context);
-        if (prerequisite != null) {
-            pixels.recycle();
-            result.accept(null, prerequisite);
-            return;
-        }
-        TextRecognizer recognizer = script.recognizer();
-        if (script != OcrScripts.LATIN) {
-            ModuleInstall.getClient(context).areModulesAvailable(recognizer).addOnCompleteListener(task -> {
-                if (task.isSuccessful() && task.getResult().areModulesAvailable()) {
-                        recognize(context, recognizer, pixels, x, y, source, tolerance, collectCandidates, false, result);
-                } else {
-                    recognizer.close();
-                    pixels.recycle();
-                    int message = task.isSuccessful() ? R.string.ocr_missing : R.string.ocr_module_check_failed;
-                    result.accept(null, context.getString(message, context.getString(script.label)));
-                }
-            });
-            return;
-        }
-        if (pixels.getWidth() <= LATIN_OCR_WIDTH) {
-            recognize(context, recognizer, pixels, x, y, source, tolerance, collectCandidates, true, result);
-            return;
-        }
-        float scale = (float) LATIN_OCR_WIDTH / pixels.getWidth();
-        Bitmap smaller = Bitmap.createScaledBitmap(pixels, LATIN_OCR_WIDTH,
-                Math.max(1, Math.round(pixels.getHeight() * scale)), true);
-        recognize(context, recognizer, smaller, Math.round(x * scale), Math.round(y * scale),
-                source, Math.max(1, Math.round(tolerance * scale)), collectCandidates, true, (passage, error) -> {
-                    if (passage == null && error == null) {
-                        recognize(context, script.recognizer(), pixels, x, y, source, tolerance,
-                                collectCandidates, false, result);
-                    } else {
-                        pixels.recycle();
-                        result.accept(passage, error);
+        WORKER.execute(() -> {
+            Passage passage = null;
+            String error = null;
+            try {
+                error = script.prerequisiteError(context);
+                if (error == null && script == OcrScripts.LATIN) {
+                    passage = latinPage(pixels, x, y, source, tolerance, collectCandidates);
+                } else if (error == null) {
+                    TextRecognizer reader = script.recognizer();
+                    try {
+                        boolean available;
+                        try {
+                            available = Tasks.await(ModuleInstall.getClient(context)
+                                    .areModulesAvailable(reader)).areModulesAvailable();
+                        } catch (java.util.concurrent.ExecutionException e) {
+                            error = context.getString(R.string.ocr_module_check_failed, context.getString(script.label));
+                            available = false;
+                        }
+                        if (available) {
+                            passage = recognize(reader, pixels, x, y, source, tolerance, collectCandidates, false);
+                        } else if (error == null) {
+                            error = context.getString(R.string.ocr_missing, context.getString(script.label));
+                        }
+                    } finally {
+                        reader.close();
                     }
-                });
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                error = context.getString(R.string.ocr_failed);
+            } catch (RuntimeException | java.util.concurrent.ExecutionException e) {
+                error = context.getString(R.string.ocr_failed);
+            } finally {
+                pixels.recycle();
+            }
+            Passage selected = passage == BLOCKED ? null : passage;
+            String failure = error;
+            MAIN.post(() -> result.accept(selected, failure));
+        });
     }
 
-    private static void recognize(Context context, TextRecognizer recognizer, Bitmap pixels, int x, int y,
-                                  String source, int tolerance, boolean collectCandidates, boolean reuse, Result result) {
+    private static Passage latinPage(Bitmap pixels, int x, int y, String source, int tolerance,
+                                     boolean collect) throws InterruptedException, java.util.concurrent.ExecutionException {
+        int width = pixels.getWidth();
+        int limit = width > LATIN_OCR_WIDTH && densePrint(pixels, y) ? 1152 : LATIN_OCR_WIDTH;
+        float scale = Math.min(1f, (float) limit / width);
+        Bitmap small = scale == 1f ? pixels : Bitmap.createScaledBitmap(pixels, limit,
+                Math.max(1, Math.round(pixels.getHeight() * scale)), true);
         try {
-            byte[] digest = reuse ? fingerprint(pixels) : null;
-            Snapshot saved = lastSnapshot;
-            if (digest != null && saved != null && saved.matches(pixels, digest)) {
-                Passage passage = select(saved.page, x, y, tolerance, source, saved.metadata,
-                        saved.height, saved.dividers, collectCandidates);
-                recognizer.close();
-                pixels.recycle();
-                result.accept(passage, null);
-                return;
+            if (release != null) release.cancel(false);
+            if (latin == null) latin = OcrScripts.LATIN.recognizer();
+            Passage result = recognize(latin, small, Math.round(x * scale), Math.round(y * scale), source,
+                    Math.max(1, Math.round(tolerance * scale)), collect, true);
+            if (result == null && small != pixels)
+                return recognize(latin, pixels, x, y, source, tolerance, collect, false);
+            return result;
+        } finally {
+            if (small != pixels) small.recycle();
+            release = WORKER.schedule(() -> {
+                if (latin != null) latin.close();
+                latin = null;
+            }, 30, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    // At 800px wide, lines on a pitch under 18px can lose entire words or rows.
+    // Sample a strip near the tap for repeated bands of text separated by whitespace.
+    private static boolean densePrint(Bitmap image, int y) {
+        int width = image.getWidth(), pitch = width / 44;
+        int start = Math.max(0, y - pitch * 5), end = Math.min(image.getHeight(), y + pitch * 5);
+        int[] row = new int[width];
+        int previous = -width, consecutive = 0;
+        boolean ink = false;
+        for (int line = start; line < end; line += 2) {
+            image.getPixels(row, 0, width, 0, line, width, 1);
+            int edges = 0;
+            for (int x = width / 10; x < width * 9 / 10; x += 3) {
+                if (Math.abs((row[x] & 0xff) - (row[x - 3] & 0xff)) > 45) edges++;
             }
-            recognizer.process(InputImage.fromBitmap(pixels, 0)).addOnCompleteListener(task -> {
-                try {
-                    if (!task.isSuccessful()) result.accept(null, context.getString(R.string.ocr_failed));
-                    else {
-                        Text page = task.getResult();
-                        Set<Rect> commentMetadata = CommentMetadata.find(page, pixels);
-                        List<Integer> dividers = horizontalDividers(pixels);
-                        if (digest != null) {
-                            lastSnapshot = new Snapshot(pixels, digest, page, commentMetadata, dividers);
-                            MAIN.removeCallbacks(EXPIRE_SNAPSHOT);
-                            MAIN.postDelayed(EXPIRE_SNAPSHOT, SNAPSHOT_TTL_MS);
-                        }
-                        Passage passage = select(page, x, y, tolerance, source, commentMetadata,
-                                pixels.getHeight(), dividers, collectCandidates);
-                        result.accept(passage, null);
-                    }
-                } finally {
-                    recognizer.close();
-                    pixels.recycle();
-                }
-            });
-        } catch (RuntimeException e) {
-            recognizer.close();
-            pixels.recycle();
-            result.accept(null, context.getString(R.string.ocr_failed));
+            boolean printed = edges >= width / 30;
+            if (printed && !ink && line - previous >= pitch / 2) {
+                consecutive = line - previous <= pitch ? consecutive + 1 : 1;
+                if (consecutive >= 5) return true;
+                previous = line;
+            }
+            ink = printed;
+        }
+        return false;
+    }
+
+    private static Passage recognize(TextRecognizer reader, Bitmap pixels, int x, int y, String source,
+                                     int tolerance, boolean collect, boolean reuse)
+            throws InterruptedException, java.util.concurrent.ExecutionException {
+
+        List<Integer> dividers = horizontalDividers(pixels);
+        int top = 0, bottom = pixels.getHeight();
+        // Only crop where the selector already enforces a physical boundary. Keep both
+        // separators in the image and never crop through the tap's tolerance region.
+        if (reuse && dividers.size() >= 2) {
+            for (int line : dividers) {
+                if (line < y - tolerance) top = Math.max(0, line - 6);
+                else if (line > y + tolerance) { bottom = Math.min(bottom, line + 6); break; }
+            }
+            if (bottom - top < tolerance * 4 || bottom - top > pixels.getHeight() * .8) {
+                top = 0;
+                bottom = pixels.getHeight();
+            }
+        }
+        Bitmap region = top == 0 && bottom == pixels.getHeight() ? pixels
+                : Bitmap.createBitmap(pixels, 0, top, pixels.getWidth(), bottom - top);
+        try {
+            List<Integer> relative = new ArrayList<>(dividers.size());
+            for (int line : dividers) relative.add(line - top);
+            byte[] digest = reuse ? fingerprint(region) : null;
+            Snapshot saved = lastSnapshot;
+            if (digest != null && saved != null && saved.matches(pixels, digest, top, bottom, relative))
+                return saved.pick(x, y, tolerance, source, collect);
+            Text page = Tasks.await(reader.process(InputImage.fromBitmap(region, 0)));
+            Set<Rect> metadata = CommentMetadata.find(page, region);
+            Snapshot entry = new Snapshot(pixels, digest, page, metadata, relative, top, bottom);
+            if (digest != null) {
+                lastSnapshot = entry;
+                if (expire != null) expire.cancel(false);
+                expire = WORKER.schedule(() -> lastSnapshot = null,
+                        SNAPSHOT_TTL_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
+            return entry.pick(x, y, tolerance, source, collect);
+        } finally {
+            if (region != pixels) region.recycle();
         }
     }
 
@@ -152,24 +221,32 @@ final class PassageOcr {
     }
 
     private static final class Snapshot {
-        final int width, height;
+        final int width, height, top, bottom;
         final long created = SystemClock.elapsedRealtime();
         final byte[] digest;
         final Text page;
         final Set<Rect> metadata;
         final List<Integer> dividers;
 
-        Snapshot(Bitmap image, byte[] digest, Text page, Set<Rect> metadata, List<Integer> dividers) {
+        Snapshot(Bitmap image, byte[] digest, Text page, Set<Rect> metadata, List<Integer> dividers,
+                 int top, int bottom) {
             width = image.getWidth();
             height = image.getHeight();
+            this.top = top;
+            this.bottom = bottom;
             this.digest = digest;
             this.page = page;
             this.metadata = metadata;
             this.dividers = dividers;
         }
 
-        boolean matches(Bitmap image, byte[] candidate) {
+        Passage pick(int x, int y, int tolerance, String source, boolean collect) {
+            return select(page, x, y - top, tolerance, source, metadata, bottom - top, dividers, collect);
+        }
+
+        boolean matches(Bitmap image, byte[] candidate, int start, int end, List<Integer> lines) {
             return width == image.getWidth() && height == image.getHeight()
+                    && top == start && bottom == end && dividers.equals(lines)
                     && SystemClock.elapsedRealtime() - created < SNAPSHOT_TTL_MS
                     && Arrays.equals(digest, candidate);
         }
@@ -213,6 +290,7 @@ final class PassageOcr {
         List<OcrSegmenter.Box> boxes = new ArrayList<>();
         collectLines(page, metadata, hits, boxes);
         int tapped = OcrSegmenter.lineAt(boxes, x, y, tolerance);
+        if (tapped == OcrSegmenter.BLOCKED) return BLOCKED;
         if (tapped < 0) return null;
         OcrSegmenter.Box anchor = boxes.get(tapped);
         Hit hit = hits.get(tapped);
@@ -236,24 +314,30 @@ final class PassageOcr {
         if (body != null) {
             OcrSegmenter.Result item = OcrSegmenter.segment(body, body.indexOf(anchor), true);
             List<String> parts = new ArrayList<>();
+            List<List<OcrSegmenter.Box>> groups = new ArrayList<>();
             for (List<OcrSegmenter.Box> paragraph : item.paragraphs) {
                 String text = format(paragraph);
-                if (!isUiText(text)) parts.add(text);
+                if (!isUiText(text)) {
+                    parts.add(text);
+                    groups.add(paragraph);
+                }
+                else if (paragraph.contains(anchor)) return BLOCKED;
             }
             if (item.index >= 0 && !parts.isEmpty()) {
                 String text = android.text.TextUtils.join("\n\n", parts);
                 if (parts.size() == 1 && sourceMatches(source, text)) text = source.trim();
-                return new Passage(java.util.Collections.singletonList(text), 0);
+                return new Passage(java.util.Collections.singletonList(text), 0, null,
+                        OcrCorrection.create(visible, groups, text));
             }
         }
 
         Passage passage = paragraphAt(passageBlocks(page, hit.block, tolerance), hit, limited ? null : source,
-                metadata, top, bottom);
+                metadata, top, bottom, visible);
         if (passage == null || limited || passage.paragraphs.size() > 1 || !collectCandidates
                 || (x >= anchor.left && x <= anchor.right
                 && y >= anchor.top && y <= anchor.bottom)) return passage;
         return new Passage(passage.paragraphs, passage.index,
-                OcrCandidates.around(page, hit.block, x, y, tolerance, metadata));
+                OcrCandidates.around(page, hit.block, x, y, tolerance, metadata), passage.correction);
     }
 
     private static boolean sourceMatches(String source, String recognized) {
@@ -264,7 +348,8 @@ final class PassageOcr {
     }
 
     private static Passage paragraphAt(List<Text.TextBlock> nearby, Hit hit, String source,
-                                        Set<Rect> commentMetadata, int top, int bottom) {
+                                        Set<Rect> commentMetadata, int top, int bottom,
+                                        List<OcrSegmenter.Box> visible) {
         List<OcrSegmenter.Box> boxes = new ArrayList<>();
         int clickedLine = -1;
         for (int blockIndex = 0; blockIndex < nearby.size(); blockIndex++) {
@@ -299,7 +384,9 @@ final class PassageOcr {
             if (tapped) selected = paragraphs.size();
             paragraphs.add(text);
         }
-        return selected < 0 ? null : new Passage(paragraphs, selected);
+        return selected < 0 ? null : new Passage(paragraphs, selected, null,
+                OcrCorrection.create(visible, java.util.Collections.singletonList(
+                        segmented.paragraphs.get(segmented.index)), paragraphs.get(selected)));
     }
 
     private static OcrSegmenter.Box box(String text, Rect bounds, int block, boolean excluded) {
@@ -328,13 +415,19 @@ final class PassageOcr {
     static boolean isUiText(String text) {
         String line = text.trim();
         return PassagePicker.isChrome(line) || POST_METRICS.matcher(line).matches()
-                || COMMENT_HEADER.matcher(line).matches();
+                || isCommentHeader(line);
+    }
+
+    static boolean isCommentHeader(String line) {
+        return line.indexOf('@') >= 0 && (COMMENT_HEADER.matcher(line).matches()
+                || NOISY_HEADER.matcher(line).matches());
     }
 
     private static List<Text.TextBlock> passageBlocks(Text page, Text.TextBlock hit, int tolerance) {
         List<Text.TextBlock> blocks = new ArrayList<>(page.getTextBlocks());
-        blocks.removeIf(block -> block.getBoundingBox() == null);
-        blocks.sort(java.util.Comparator.comparingInt(block -> block.getBoundingBox().top));
+        for (int i = blocks.size() - 1; i >= 0; i--)
+            if (blocks.get(i).getBoundingBox() == null) blocks.remove(i);
+        java.util.Collections.sort(blocks, (a, b) -> Integer.compare(a.getBoundingBox().top, b.getBoundingBox().top));
         int start = blocks.indexOf(hit), end = start;
         if (start < 0) return java.util.Collections.singletonList(hit);
         while (start > 0 && adjacent(blocks.get(start - 1), blocks.get(start), tolerance)) start--;

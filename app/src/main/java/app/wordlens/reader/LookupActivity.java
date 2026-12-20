@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 
 public class LookupActivity extends Activity {
+    private final Object bubbleToken = new Object();
     private LookupContent content;
     boolean awaitingClipboard;
 
@@ -15,7 +16,7 @@ public class LookupActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         content = new LookupContent(new LookupCard(this).panel,
-                () -> startActivityForResult(SettingsActivity.llmIntent(this), 1));
+                () -> startActivityForResult(SettingsActivity.llmIntent(this), 1), reselectAction());
         LookupContent.Session retained = (LookupContent.Session) getLastNonConfigurationInstance();
         if (retained != null) { content.reattach(retained); return; }
         if (this instanceof ClipboardLookupActivity) {
@@ -25,6 +26,8 @@ public class LookupActivity extends Activity {
         }
         loadPassage(content, state != null);
     }
+
+    Runnable reselectAction() { return null; }
 
     void loadPassage(LookupContent content, boolean interrupted) {
         boolean shared = Intent.ACTION_SEND.equals(getIntent().getAction());
@@ -52,8 +55,12 @@ public class LookupActivity extends Activity {
     @Override public void onBackPressed() {
         if (!content.backToReading()) super.onBackPressed();
     }
-    @Override protected void onStart() { super.onStart(); BubbleService.showBall(false); }
-    @Override protected void onStop() { BubbleService.showBall(true); super.onStop(); }
+    @Override protected void onStart() { super.onStart(); BubbleService.showBall(bubbleToken, false); }
+    @Override protected void onStop() {
+        content.stopAudio();
+        BubbleService.showBall(bubbleToken, true);
+        super.onStop();
+    }
 
     @Override protected void onDestroy() {
         content.detach(!isChangingConfigurations());

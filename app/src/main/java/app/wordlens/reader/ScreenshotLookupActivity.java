@@ -22,6 +22,7 @@ import java.io.InputStream;
 
 /** Reads one image that the user explicitly shares through Android. */
 public final class ScreenshotLookupActivity extends Activity {
+    private final Object bubbleToken = new Object();
     private static final int MAX_IMAGE_EDGE = 2560;
     private TextView message;
     private ImageView preview;
@@ -150,7 +151,7 @@ public final class ScreenshotLookupActivity extends Activity {
                 return;
             }
             message.setText(R.string.screenshot_tap_text);
-            startActivity(PassageResultActivity.intent(this, passage.paragraphs, passage.index, null, true)
+            startActivity(PassageResultActivity.intent(this, passage.paragraphs, passage.index, null, true, passage.correction)
                     .setFlags(0));
         });
     }
@@ -158,7 +159,7 @@ public final class ScreenshotLookupActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         visible = true;
-        BubbleService.showBall(false);
+        BubbleService.showBall(bubbleToken, false);
     }
 
     @Override protected void onPause() {
@@ -167,7 +168,7 @@ public final class ScreenshotLookupActivity extends Activity {
     }
 
     @Override protected void onStop() {
-        BubbleService.showBall(true);
+        BubbleService.showBall(bubbleToken, true);
         super.onStop();
     }
 

@@ -41,6 +41,10 @@ final class UsagePage {
                 panel.text(model,18,true);
                 panel.text(base+"\n"+getString(R.string.token_counts, in, out),15,false);
                 if(c.getLong(4)>0) panel.text(getString(R.string.unknown_usage, c.getLong(4)),14,false);
+                if (ChatGpt.NAME.equals(base)) {
+                    panel.action(getString(R.string.chat_usage), v -> ChatGptSettings.openUsage(host));
+                    continue;
+                }
                 BigDecimal cost=BigDecimal.valueOf(in).multiply(rate[0])
                         .add(BigDecimal.valueOf(out).multiply(rate[1]))
                         .movePointLeft(6);

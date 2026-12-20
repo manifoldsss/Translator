@@ -19,6 +19,7 @@ android {
     }
     defaultConfig {
         applicationId 'app.wordlens.reader'
+        testInstrumentationRunner 'app.wordlens.reader.ChatGptChecks'
         minSdk 23
         targetSdk 35
         versionCode 17

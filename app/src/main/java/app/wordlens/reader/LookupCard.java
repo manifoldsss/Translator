@@ -69,8 +69,6 @@ final class LookupCard {
         int gripWidth = Math.min(dp(64), Math.max(dp(24), width - 4 * buttonSize));
         int backWidth = Math.min(dp(132), Math.max(0, (width - gripWidth) / 2));
         back = new TextView(host);
-        back.setText(backWidth >= dp(90) ? host.getString(R.string.back_source_arrow) : "←");
-        back.setContentDescription(host.getString(R.string.back_source));
         back.setSingleLine(true);
         back.setEllipsize(TextUtils.TruncateAt.END);
         back.setTextSize(15);
@@ -210,7 +208,8 @@ final class LookupCard {
             Rect bounds = new Rect(metrics.getBounds());
             android.graphics.Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            bounds.inset(insets.left, insets.top, insets.right, insets.bottom);
+            bounds.set(bounds.left + insets.left, bounds.top + insets.top,
+                    bounds.right - insets.right, bounds.bottom - insets.bottom);
             return bounds;
         }
         android.graphics.Point size = new android.graphics.Point();

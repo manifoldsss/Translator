@@ -21,6 +21,12 @@ import android.widget.Toast;
 public final class BubbleService extends Service {
     static final String CHANGED = "app.wordlens.reader.BUBBLE_CHANGED";
     private static BubbleService active;
+    private static final int NOTIFICATION_ID = 41;
+    private static final String POSITION = "bubble", X = "x", Y = "y";
+    private static final java.util.Set<Object> hiddenBy = new java.util.HashSet<>();
+    private boolean added;
+    private Context visual;
+    private int usableWidth, usableHeight;
     private WindowManager windows;
     private WindowManager.LayoutParams position;
     private TextView ball;
@@ -31,7 +37,6 @@ public final class BubbleService extends Service {
     private static final int EDGE_GAP_DP = 12;
     /** 闲置时半透明，按住时恢复不透明。 */
     private static final float IDLE_ALPHA = 0.42f;
-    private String ui(int id) { return AppLanguage.context(this).getString(id); }
     static boolean running() { return active != null; }
 
     private Notification notification(Context language) {
@@ -54,22 +59,34 @@ public final class BubbleService extends Service {
             stopSelf(); return START_NOT_STICKY;
         }
         if (active != null) return START_NOT_STICKY;
+        String stage = "language";
         try {
             Context language = AppLanguage.context(this);
-            startForeground(41, notification(language));
-            windows = getSystemService(WindowManager.class);
-            int size = dp(44);
+            stage = "notification";
+            startForeground(NOTIFICATION_ID, notification(language));
+            stage = "window";
             int type = Build.VERSION.SDK_INT >= 26 ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
                     : WindowManager.LayoutParams.TYPE_PHONE;
+            visual = this;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.hardware.display.DisplayManager displays = getSystemService(android.hardware.display.DisplayManager.class);
+                Display display = displays == null ? null : displays.getDisplay(Display.DEFAULT_DISPLAY);
+                if (display != null) visual = createDisplayContext(display).createWindowContext(type, null);
+            }
+            windows = visual.getSystemService(WindowManager.class);
+            measureWindow();
+            int size = dp(44);
             position = new WindowManager.LayoutParams(size, size, type,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                     PixelFormat.TRANSLUCENT);
             position.gravity = Gravity.TOP | Gravity.LEFT;
-            ball = new TextView(this);
+            ball = new TextView(visual);
             ball.setGravity(Gravity.CENTER);
             updateLabel(language);
             ball.setAlpha(IDLE_ALPHA);
+            stage = "position";
             restorePosition();
+            stage = "attach";
             ball.setOnClickListener(v -> {
                 if (confirmingClose) {
                     stopSelf();
@@ -80,8 +97,9 @@ public final class BubbleService extends Service {
                 ball.getLocationOnScreen(xy);
                 Intent lookup = new Intent(this, ClipboardLookupActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
-                lookup.setSourceBounds(new Rect(xy[0], xy[1], xy[0]+size, xy[1]+size));
-                startActivity(lookup);
+                lookup.setSourceBounds(new Rect(xy[0], xy[1], xy[0]+v.getWidth(), xy[1]+v.getHeight()));
+                try { startActivity(lookup); }
+                catch (ActivityNotFoundException | SecurityException e) { report("clipboard", e); }
             });
             ball.setOnLongClickListener(v -> {
                 setCloseConfirmation(true);
@@ -90,13 +108,26 @@ public final class BubbleService extends Service {
             ball.setOnTouchListener(new View.OnTouchListener() {
                 float downX, downY;
                 int x, y;
-                boolean dragged;
+                boolean dragged, cancelled;
                 public boolean onTouch(View v, MotionEvent e) {
+                    if (!added || (cancelled && e.getActionMasked() != MotionEvent.ACTION_DOWN
+                            && e.getActionMasked() != MotionEvent.ACTION_OUTSIDE)) return true;
                     switch (e.getActionMasked()) {
+                        case MotionEvent.ACTION_POINTER_DOWN:
+                            cancelled = true;
+                            MotionEvent end = MotionEvent.obtain(e);
+                            end.setAction(MotionEvent.ACTION_CANCEL);
+                            v.onTouchEvent(end);
+                            end.recycle();
+                            v.setAlpha(confirmingClose ? 1f : IDLE_ALPHA);
+                            if (!confirmingClose) snapToEdge();
+                            return true;
                         case MotionEvent.ACTION_OUTSIDE:
                             setCloseConfirmation(false);
+                            if (added) snapToEdge();
                             return true;
                         case MotionEvent.ACTION_DOWN:
+                            cancelled = false;
                             cancelSnap();
                             downX=e.getRawX(); downY=e.getRawY(); x=position.x+closeInset; y=position.y;
                             dragged=false;
@@ -118,7 +149,7 @@ public final class BubbleService extends Service {
                                 cancel.recycle();
                             }
                             position.x=clamp(x+dx, maxX()); position.y=clamp(y+dy, maxY());
-                            windows.updateViewLayout(ball, position);
+                            updateWindow();
                             return true;
                         case MotionEvent.ACTION_UP:
                             v.setAlpha(confirmingClose ? 1f : IDLE_ALPHA);
@@ -134,12 +165,13 @@ public final class BubbleService extends Service {
                     }
                 }
             });
+            ball.setVisibility(hiddenBy.isEmpty() ? View.VISIBLE : View.INVISIBLE);
             windows.addView(ball, position);
+            added = true;
             active = this;
             signal();
         } catch (RuntimeException e) {
-            Toast.makeText(this,ui(R.string.bubble_failed),Toast.LENGTH_LONG).show();
-            stopSelf();
+            fail(stage, e);
         }
         return START_NOT_STICKY;
     }
@@ -149,8 +181,10 @@ public final class BubbleService extends Service {
         if (service == null) return;
         Context language = AppLanguage.context(service);
         service.updateLabel(language);
-        service.windows.updateViewLayout(service.ball, service.position);
-        service.getSystemService(NotificationManager.class).notify(41, service.notification(language));
+        if (!service.updateWindow()) return;
+        try {
+            service.startForeground(NOTIFICATION_ID, service.notification(language));
+        } catch (RuntimeException e) { service.report("notification", e); }
     }
 
     private void updateLabel(Context language) {
@@ -171,11 +205,11 @@ public final class BubbleService extends Service {
             ball.setCompoundDrawablesRelative(icon, null, null, null);
             ball.setCompoundDrawablePadding(dp(6));
             int contentWidth = dp(20) + dp(6) + (int) Math.ceil(ball.getPaint().measureText(label));
-            position.width = Math.min(metrics().widthPixels, Math.max(dp(88), contentWidth + dp(22)));
+            position.width = Math.min(usableWidth, Math.max(dp(88), contentWidth + dp(22)));
             int padding = Math.max(0, (position.width - contentWidth) / 2);
             ball.setPaddingRelative(padding, 0, padding, 0);
             int expansion = position.width - position.height;
-            boolean dockRight = anchor >= (metrics().widthPixels - position.height) / 2f;
+            boolean dockRight = anchor >= (usableWidth - position.height) / 2f;
             position.x = clamp(anchor - (dockRight ? expansion : 0), maxX());
             background.setCornerRadius(position.height / 2f);
             background.setColor(language.getColor(R.color.app_primary));
@@ -205,22 +239,59 @@ public final class BubbleService extends Service {
         // Observe outside taps during confirmation while the underlying app receives the gesture.
         if (confirm) position.flags |= WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
         else position.flags &= ~WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
-        windows.updateViewLayout(ball, position);
+        updateWindow();
     }
 
-    static void showBall(boolean show) {
-        if (active != null) active.ball.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+    private boolean updateWindow() {
+        if (!added || active != this) return false;
+        try {
+            windows.updateViewLayout(ball, position);
+            return true;
+        } catch (RuntimeException e) {
+            fail("layout", e);
+            return false;
+        }
+    }
+
+    private void report(String stage, RuntimeException error) {
+        android.util.Log.w("BubbleService", stage + " " + error.getClass().getSimpleName());
+        try {
+            Toast.makeText(this, error instanceof SecurityException ? R.string.bubble_failed
+                    : R.string.bubble_unavailable, Toast.LENGTH_LONG).show();
+        } catch (RuntimeException ignored) { }
+    }
+
+    private void fail(String stage, RuntimeException error) {
+        try { detach(); report(stage, error); }
+        finally { stopSelf(); }
+    }
+
+    static void showBall(Object owner, boolean show) {
+        if (show) hiddenBy.remove(owner);
+        else hiddenBy.add(owner);
+        if (active != null) active.ball.setVisibility(hiddenBy.isEmpty() ? View.VISIBLE : View.INVISIBLE);
     }
     private void signal() { sendBroadcast(new Intent(CHANGED).setPackage(getPackageName())); }
     private int clamp(int n, int max) { return Math.max(0, Math.min(n, max)); }
-    private DisplayMetrics metrics() { return getResources().getDisplayMetrics(); }
-    private int dp(int value) { return Math.round(value * metrics().density); }
-    private int maxX() { return Math.max(0, metrics().widthPixels-position.width); }
-    private int maxY() { return Math.max(0, metrics().heightPixels-position.height); }
+    private DisplayMetrics metrics() { return visual.getResources().getDisplayMetrics(); }
+    private void measureWindow() {
+        usableWidth = metrics().widthPixels;
+        usableHeight = metrics().heightPixels;
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowMetrics metrics = windows.getCurrentWindowMetrics();
+            android.graphics.Insets bars = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            usableWidth = Math.max(1, metrics.getBounds().width() - bars.left - bars.right);
+            usableHeight = Math.max(1, metrics.getBounds().height() - bars.top - bars.bottom);
+        }
+    }
+    private int dp(int value) { return AppUi.dp(visual, value); }
+    private int maxX() { return Math.max(0, usableWidth-position.width); }
+    private int maxY() { return Math.max(0, usableHeight-position.height); }
 
     private int edgeX(boolean right) {
         int available = maxX();
-        int gap = Math.min(available / 2, Math.round(EDGE_GAP_DP * metrics().density));
+        int gap = Math.min(available / 2, dp(EDGE_GAP_DP));
         return right ? available - gap : gap;
     }
 
@@ -228,18 +299,18 @@ public final class BubbleService extends Service {
         cancelSnap();
         boolean dockRight = position.x >= maxX() / 2f;
         int edge = edgeX(dockRight);
-        getSharedPreferences("bubble", MODE_PRIVATE).edit()
-                .putFloat("x", dockRight ? 1f : 0f)
-                .putFloat("y", position.y / (float) Math.max(1, maxY()))
+        getSharedPreferences(POSITION, MODE_PRIVATE).edit()
+                .putFloat(X, dockRight ? 1f : 0f)
+                .putFloat(Y, position.y / (float) Math.max(1, maxY()))
                 .apply();
         if (position.x == edge) return;
         snapAnimation = ValueAnimator.ofInt(position.x, edge);
         snapAnimation.setDuration(220);
         snapAnimation.setInterpolator(new DecelerateInterpolator());
         snapAnimation.addUpdateListener(animation -> {
-            if (!ball.isAttachedToWindow()) return;
+            if (!added || active != this || animation != snapAnimation) return;
             position.x = (int) animation.getAnimatedValue();
-            windows.updateViewLayout(ball, position);
+            updateWindow();
         });
         snapAnimation.start();
     }
@@ -251,26 +322,46 @@ public final class BubbleService extends Service {
     }
 
     private void restorePosition() {
-        SharedPreferences p=getSharedPreferences("bubble", MODE_PRIVATE);
-        position.x = edgeX(p.getFloat("x", 1f) >= .5f);
-        position.y = clamp(Math.round(p.getFloat("y", .4f) * maxY()), maxY());
+        java.util.Map<String, ?> prefs = getSharedPreferences(POSITION, MODE_PRIVATE).getAll();
+        position.x = edgeX(fraction(prefs.get(X), 1f) >= .5f);
+        position.y = Math.round(fraction(prefs.get(Y), .4f) * maxY());
     }
+
+    static float fraction(Object value, float fallback) {
+        return value instanceof Float && (Float) value >= 0 && (Float) value <= 1 ? (Float) value : fallback;
+    }
+
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
-        if (active == this) {
+        if (active != this) return;
+        try {
             cancelSnap();
-            setCloseConfirmation(false);
+            measureWindow();
+            confirmingClose = false;
+            position.flags &= ~WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH;
+            ball.setAlpha(IDLE_ALPHA);
+            closeInset = 0;
+            position.width = position.height = dp(44);
             restorePosition();
             refreshLanguage();
-        }
+        } catch (RuntimeException e) { fail("configuration", e); }
     }
-    @Override public void onDestroy() {
-        active = null;
+
+    private void detach() {
+        if (active == this) active = null;
         cancelSnap();
-        if (ball != null && ball.isAttachedToWindow()) windows.removeViewImmediate(ball);
-        stopForeground(true);
-        signal();
-        super.onDestroy();
+        if (!added) return;
+        added = false;
+        try { windows.removeViewImmediate(ball); }
+        catch (RuntimeException e) { android.util.Log.w("BubbleService", "detach " + e.getClass().getSimpleName()); }
+    }
+
+    @Override public void onDestroy() {
+        try {
+            detach();
+            stopForeground(true);
+            signal();
+        } finally { super.onDestroy(); }
     }
     @Override public IBinder onBind(Intent intent) { return null; }
 }

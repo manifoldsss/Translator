@@ -99,11 +99,21 @@ final class SegmentationCases {
                 line("before moving on to the most likely cause", 26, 290, 0),
                 line("and walks through a reproducible example", 52, 285, 1),
                 line("with the steps listed in the appendix.", 78, 263, 1)
-        }, 0, 1, 2, 3)
+        }, 0, 1, 2, 3),
+        new Case("段尾专有名词单独成块", 0, 1, 0, new Box[] {
+                line("The path leads all the way to the coast", 0, 440, 0),
+                line("and ends at the ferry stop in", 34, 351, 0),
+                line("Portland.", 68, 99, 1)
+        }, 0, 1, 2),
+        new Case("标题不并入完整段", 2, 2, 1, new Box[] {
+                line("The path leads all the way to the coast", 0, 440, 0),
+                line("and ends at the ferry stop.", 34, 351, 0),
+                line("Next", 68, 72, 1)
+        }, 2)
     };
 
     static int count() {
-        return CASES.length + 6;
+        return CASES.length + 8;
     }
 
     static List<String> failures() {
@@ -111,8 +121,9 @@ final class SegmentationCases {
         for (int i = 0; i < CASES.length; i++) {
             Case sample = CASES[i];
             OcrSegmenter.Result actual = OcrSegmenter.segment(sample.boxes, sample.click);
-            int[] lines = actual.index < 0 ? new int[0] : actual.paragraphs.get(actual.index).stream()
-                    .mapToInt(sample.boxes::indexOf).toArray();
+            int[] lines = new int[actual.index < 0 ? 0 : actual.paragraphs.get(actual.index).size()];
+            for (int j = 0; j < lines.length; j++)
+                lines[j] = sample.boxes.indexOf(actual.paragraphs.get(actual.index).get(j));
             if (sample.paragraphCount != actual.paragraphs.size() || sample.selectedIndex != actual.index
                     || !Arrays.equals(sample.selectedLines, lines)) {
                 failures.add(String.format(Locale.ROOT, "%02d %s\n预期 %d 段，命中 %d，行 %s\n实际 %d 段，命中 %d，行 %s",
@@ -128,7 +139,7 @@ final class SegmentationCases {
         OcrSegmenter.Result actual = OcrSegmenter.segment(body, click);
         if (click != 1 || actual.paragraphs.size() != 1 || actual.index != 0) {
             failures.add(String.format(Locale.ROOT,
-                    "17 正文行间点选\n预期 1 段，命中 0，行 1\n实际 %d 段，命中 %d，行 %d",
+                    "正文行间点选\n预期 1 段，命中 0，行 1\n实际 %d 段，命中 %d，行 %d",
                     actual.paragraphs.size(), actual.index, click));
         }
         checkItems(failures);
@@ -143,7 +154,10 @@ final class SegmentationCases {
                 author, text, action, line("The next comment", 115, 175, 3));
         List<Box> selected = OcrItem.at(comment, text, 220);
         if (selected == null || !selected.equals(Arrays.asList(text))) {
-            failures.add("18 独立评论\n预期只选评论正文 1 行\n实际 " + (selected == null ? 0 : selected.size()) + " 行");
+            failures.add("独立评论\n预期只选评论正文 1 行\n实际 " + (selected == null ? 0 : selected.size()) + " 行");
+        }
+        if (OcrSegmenter.lineAt(comment, 33, 88, 20) != OcrSegmenter.BLOCKED) {
+            failures.add("点击回复数不应吸附邻近正文");
         }
 
         Box first = line("The first paragraph of the post.", 30, 279, 1);
@@ -154,21 +168,27 @@ final class SegmentationCases {
         selected = OcrItem.at(post, second, 240);
         int paragraphs = selected == null ? 0 : OcrSegmenter.segment(selected, 1, true).paragraphs.size();
         if (selected == null || !selected.equals(Arrays.asList(first, second)) || paragraphs != 2) {
-            failures.add("19 完整短帖\n预期 2 段，保留段落边界\n实际 " + paragraphs + " 段");
+            failures.add("完整短帖\n预期 2 段，保留段落边界\n实际 " + paragraphs + " 段");
+        }
+        Box mention = line("Ask @reader", 32, 149, 1);
+        List<Box> tagged = Arrays.asList(post.get(0), mention, second);
+        selected = OcrItem.at(tagged, second, 0, 130, true);
+        if (selected == null || !selected.equals(Arrays.asList(mention, second))) {
+            failures.add("正文中的 @ 提及不应成为第二个作者栏");
         }
         if (OcrItem.at(post.subList(1, post.size()), second, 240) != null) {
-            failures.add("20 开头未显示\n预期回退到单段\n实际被判成完整条目");
+            failures.add("开头未显示\n预期回退到单段\n实际被判成完整条目");
         }
         Box name = line("Tibo", 2, 61, 0);
         List<Box> card = Arrays.asList(name, first, second);
         selected = OcrItem.at(card, second, 0, 122, true);
         if (selected == null || !selected.equals(Arrays.asList(first, second))) {
-            failures.add("21 作者账号漏识\n预期保留两段正文，排除残留昵称");
+            failures.add("作者账号漏识\n预期保留两段正文，排除残留昵称");
         }
         Box adjacentPost = line("The beginning of a different post.", 172, 329, 3);
         List<Box> missingBoundary = Arrays.asList(post.get(0), first, second, adjacentPost, line("3.6K", 204, 68, 4));
         if (OcrItem.at(missingBoundary, second, 330) != null) {
-            failures.add("22 帖间标记同时漏识\n预期相距过远的正文回退到单段");
+            failures.add("帖间标记同时漏识\n预期相距过远的正文回退到单段");
         }
     }
 
